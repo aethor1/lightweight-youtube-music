@@ -2,19 +2,20 @@
   import { X } from "@lucide/svelte";
   import { fade } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
+  import { settings } from "$lib/settings.svelte";
   import { ui } from "$lib/ui.svelte";
   import QueueList from "./QueueList.svelte";
 
   function slide(_n: Element) {
-    return { duration: 200, easing: cubicOut, css: (_t: number, u: number) => `transform: translateX(${u * 105}%)` };
+    return { duration: settings.s.reduceMotion ? 0 : 200, easing: cubicOut, css: (_t: number, u: number) => `transform: translateX(${u * 105}%)` };
   }
   function slideOut(_n: Element) {
-    return { duration: 200, easing: cubicOut, css: (t: number, u: number) => `transform: translateX(${u * 105}%); opacity: ${t}` };
+    return { duration: settings.s.reduceMotion ? 0 : 200, easing: cubicOut, css: (t: number, u: number) => `transform: translateX(${u * 105}%); opacity: ${t}` };
   }
 </script>
 
 {#if ui.queue && !ui.nowPlaying}
-  <button class="scrim" transition:fade={{ duration: 180 }} onclick={() => (ui.queue = false)} aria-label="Close queue"></button>
+  <button class="scrim" transition:fade={{ duration: settings.s.reduceMotion ? 0 : 180 }} onclick={() => (ui.queue = false)} aria-label="Close queue"></button>
   <aside class="drawer" in:slide out:slideOut>
     <header>
       <h3>Queue</h3>
@@ -34,7 +35,7 @@
   }
   .drawer {
     position: fixed;
-    top: 10px;
+    top: calc(var(--titlebar) + 8px);
     right: 10px;
     bottom: calc(var(--playerbar) + 10px);
     width: 380px;
@@ -51,7 +52,6 @@
     align-items: center;
     justify-content: space-between;
     padding: 16px 16px 0 20px;
-    margin-top: 26px;
   }
   h3 {
     margin: 0;

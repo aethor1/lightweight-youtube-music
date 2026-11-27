@@ -154,7 +154,6 @@
   input { flex: 1; min-width: 0; height: 100%; background: none; border: 0; outline: none; font-size: 14px; font-weight: 500; color: var(--text); user-select: text; }
   input::placeholder { color: var(--text-3); }
   input:active { background: var(--surface); }
-  input:focus-visible { outline: 1px solid var(--accent); outline-offset: -4px; border-radius: 6px; }
   .clear { width: 26px; height: 26px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; }
   .filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 20px; }
   .filters button { height: 30px; padding: 0 13px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); color: var(--text-2); font-size: 12px; font-weight: 550; }

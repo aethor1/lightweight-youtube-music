@@ -15,6 +15,8 @@ class Ui {
   /** Quick-search popup. `searchQ` seeds it (the Home search bar writes here). Enter → full search route. */
   searchOpen = $state(false);
   searchQ = $state("");
+  /** Home's greeting has scrolled out of view: the titlebar search bar gets wider. */
+  pastGreeting = $state(false);
 
   private tid = 0;
   notify(text: string) {

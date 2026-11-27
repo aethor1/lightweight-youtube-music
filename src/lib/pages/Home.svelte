@@ -8,10 +8,10 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { Search } from "@lucide/svelte";
   import { api, type Chip, type Shelf as S } from "$lib/api";
   import { greeting, timeBucket } from "$lib/greeting";
   import { ui } from "$lib/ui.svelte";
+  import { player } from "$lib/player.svelte";
   import { settings } from "$lib/settings.svelte";
   import Chips from "$lib/components/Chips.svelte";
   import MyLibrary from "$lib/components/MyLibrary.svelte";
@@ -42,11 +42,48 @@
     night: "#c4b5fd, #93c5fd",
   }[timeBucket(date)];
   const greet = $derived(greeting(ui.account?.name.trim().split(/\s+/)[0] || null, date));
+  const full = $derived(greet.pre + greet.name + greet.post);
+  // While something plays (and art colours are on), the gradient follows the song's accent.
+  const fromMusic = $derived(!!player.current && settings.s.accentFromArt);
 
-  function openSearch(event: Event) {
-    ui.searchQ = (event.currentTarget as HTMLInputElement).value;
-    ui.searchOpen = true;
-  }
+  // Typed out like someone's writing it. If the text changes mid-way (the account name
+  // arrives late), keep the common prefix and carry on typing.
+  let typed = $state(0);
+  let done = $state(false);
+  let shown = "";
+  $effect(() => {
+    const text = full;
+    if (settings.s.reduceMotion) {
+      typed = text.length;
+      done = true;
+      shown = text;
+      return;
+    }
+    let keep = 0;
+    while (keep < Math.min(shown.length, text.length) && shown[keep] === text[keep]) keep++;
+    typed = Math.min(untrack(() => typed), keep);
+    shown = text;
+    done = false;
+    let t = setTimeout(function step() {
+      if (typed >= text.length) return void (done = true);
+      typed++;
+      t = setTimeout(step, 34 + Math.random() * 30);
+    }, typed ? 0 : 140);
+    return () => clearTimeout(t);
+  });
+  const cut = (s: string, from: number) => s.slice(0, Math.max(0, typed - from));
+
+  // The titlebar search bar widens once the greeting has scrolled away.
+  let row = $state<HTMLElement>();
+  $effect(() => {
+    if (!row) return void (ui.pastGreeting = true);
+    const io = new IntersectionObserver((e) => (ui.pastGreeting = !e[0].isIntersecting), { rootMargin: "-52px 0px 0px 0px" });
+    io.observe(row);
+    return () => {
+      io.disconnect();
+      ui.pastGreeting = false;
+    };
+  });
 
   const moods = $derived(
     MOODS.map((m) => chips.find((c) => c.title.trim().toLowerCase() === m)).filter((c): c is Chip => !!c),
@@ -125,20 +162,19 @@
 </script>
 
 <div class="home">
-  <div class="greeting-row">
-    {#if settings.s.showGreeting}<h1 style:--greeting-colors={colors}>{greet}</h1>{/if}
-    <label class="home-search">
-      <Search size={18} aria-hidden="true" />
-      <input
-        type="search"
-        aria-label="Search songs, albums, artists"
-        placeholder="Search songs, albums, artists"
-        value={ui.searchQ}
-        onfocus={openSearch}
-        oninput={openSearch}
-      />
-    </label>
-  </div>
+  {#if settings.s.showGreeting}
+    <div class="greeting-row" bind:this={row}>
+      <h1 class:music={fromMusic} style:--greeting-colors={colors} aria-label={full}>
+        <span class="ghost" aria-hidden="true">{greet.pre}<em>{greet.name}</em>{greet.post}</span>
+        <span class="typed" aria-hidden="true"
+          >{cut(greet.pre, 0)}<em>{cut(greet.name, greet.pre.length)}</em>{cut(greet.post, greet.pre.length + greet.name.length)}<i
+            class="caret"
+            class:done
+          ></i></span
+        >
+      </h1>
+    </div>
+  {/if}
   {#if err}
     <div class="err">
       <p>Couldn't reach YouTube Music.</p>
@@ -165,74 +201,66 @@
 
 <style>
   .greeting-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 20px;
-    margin-bottom: 22px;
+    margin-bottom: 26px;
   }
   h1 {
+    display: inline-grid;
     margin: 0;
-    min-width: 0;
+    max-width: 100%;
     font-family: "Bricolage Grotesque Variable", var(--font);
-    font-size: 36px;
-    font-weight: 800;
-    letter-spacing: -0.03em;
-    background: linear-gradient(110deg, var(--greeting-colors));
+    font-size: 40px;
+    font-weight: 780;
+    font-variation-settings: "wdth" 92;
+    letter-spacing: -0.035em;
+    line-height: 1.1;
+    background: linear-gradient(105deg, var(--greeting-colors));
     background-clip: text;
     -webkit-background-clip: text;
     color: transparent;
+  }
+  /* Song colours: the accent, sliding toward a lighter neighbouring hue. */
+  h1.music {
+    background-image: linear-gradient(
+      105deg,
+      var(--accent),
+      oklch(from var(--accent) max(l, 0.82) c calc(h + 55))
+    );
+  }
+  h1 em {
+    font-family: "Fraunces Variable", Georgia, serif;
+    font-style: italic;
+    font-weight: 560;
+    letter-spacing: -0.01em;
+    padding-right: 0.04em;
+  }
+  .ghost,
+  .typed {
+    grid-area: 1 / 1;
     overflow-wrap: anywhere;
   }
-  .home-search {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex: 0 0 360px;
-    width: 360px;
-    max-width: 100%;
-    height: 40px;
-    padding: 0 12px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--text-2);
+  .ghost {
+    visibility: hidden;
   }
-  .home-search:hover {
-    background: var(--surface-hover);
-  }
-  .home-search:active {
-    background: var(--surface-active);
-  }
-  .home-search:focus-within {
-    border-color: var(--accent);
-  }
-  .home-search input {
-    min-width: 0;
-    width: 100%;
-    height: 100%;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    font-size: 13px;
-  }
-  .home-search input::placeholder {
-    color: var(--text-2);
-  }
-  .home-search input:focus-visible {
-    /* The pill's :focus-within ring is the focus indicator; no inner box. */
-    outline: none;
+  .caret {
+    display: inline-block;
+    width: 3px;
+    height: 0.9em;
+    margin-left: 3px;
+    vertical-align: -0.08em;
     border-radius: 2px;
+    background: var(--text);
   }
-  @media (width < 900px) {
-    .greeting-row {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 14px;
-    }
-    .home-search {
-      flex-basis: auto;
-    }
+  /* Blink a few times once typing stops, then go away (no endless animation). */
+  .caret.done {
+    animation:
+      blink 1.05s step-end 3,
+      gone 0.2s ease-out 3.15s forwards;
+  }
+  @keyframes blink {
+    50% { opacity: 0; }
+  }
+  @keyframes gone {
+    to { opacity: 0; }
   }
   .chips {
     margin-bottom: 20px;

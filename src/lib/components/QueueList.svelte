@@ -1,6 +1,8 @@
 <script lang="ts">
   import { Disc3, ListPlus, LoaderCircle, MoreHorizontal, Trash2, User } from "@lucide/svelte";
   import { onDestroy, tick } from "svelte";
+  import { flip } from "svelte/animate";
+  import { settings } from "$lib/settings.svelte";
   import { fade } from "svelte/transition";
   import { api, artistNames, fmtTime, type Item } from "$lib/api";
   import { cachedBrowse, nav, open } from "$lib/nav.svelte";
@@ -33,9 +35,10 @@
       return { it, i, key: it.id + ":" + n };
     });
   });
-  const played = $derived(idx > 0 ? entries.slice(0, idx) : []);
+
   const upNext = $derived(entries.slice(idx + 1));
 
+  let scrollHeight = $state(0);
   let scroller = $state<HTMLDivElement>();
   let nowEl = $state<HTMLElement>();
   let ready = false;
@@ -56,11 +59,11 @@
 
   // ---- initial position: current song near the top, instantly ----
   $effect(() => {
-    if (!player.documentVisible || !scroller || ready) return;
+    if (!player.documentVisible || !scroller || !nowEl || ready) return;
     let cancelled = false;
     tick().then(() => {
       if (cancelled || !scroller) return;
-      scroller.scrollTop = nowEl ? Math.max(0, nowEl.offsetTop - 12) : 0;
+      scroller.scrollTo({ top: scroller.scrollTop + nowEl!.getBoundingClientRect().top - scroller.getBoundingClientRect().top - scroller.clientTop, behavior: "instant" });
       ready = true;
     });
     return () => { cancelled = true; };
@@ -214,12 +217,12 @@
       <div class="t ellipsis">{en.it.title}</div>
       <div class="s ellipsis">{artistNames(en.it) || en.it.subtitle}</div>
     </div>
-    <span class="d">{fmtTime(en.it.duration)}</span>
+    <span class="d">{en.it.duration ? fmtTime(en.it.duration) : ""}</span>
     <button class="x" onclick={(e) => openMenu(e, en.it, en.i)} aria-label="Options"><MoreHorizontal size={16} /></button>
   </div>
 {/snippet}
 
-<div class="queue" class:dark class:inactive={!player.documentVisible} bind:this={scroller} onscroll={check} {onwheel}>
+<div class="queue" class:dark class:inactive={!player.documentVisible} bind:this={scroller} bind:clientHeight={scrollHeight} style:padding-bottom="{Math.max(40, scrollHeight - 80)}px" onscroll={check} {onwheel}>
   {#if earlier.length}
     <div class="label">Earlier</div>
     {#each earlier as it, n (it.id + n)}
@@ -236,7 +239,7 @@
           <div class="t ellipsis">{it.title}</div>
           <div class="s ellipsis">{artistNames(it) || it.subtitle}</div>
         </div>
-        <span class="d">{fmtTime(it.duration)}</span>
+        <span class="d">{it.duration ? fmtTime(it.duration) : ""}</span>
         <button class="x" onclick={(e) => openMenu(e, it, null)} aria-label="Options"><MoreHorizontal size={16} /></button>
       </div>
     {/each}
@@ -244,36 +247,36 @@
     <div class="more"><LoaderCircle size={14} class="spin" /> Loading history</div>
   {/if}
 
-  {#if played.length}
-    <div class="label">Played</div>
-    {#each played as en (en.key)}
-      {@render qrow(en, true)}
-    {/each}
-  {/if}
-
-  {#if player.current}
-    <div class="label first" bind:this={nowEl}>Now playing</div>
-    <div class="row now">
-      <div class="th"><Art src={player.current.thumb} size={84} radius={6} /></div>
-      <div class="m">
-        <div class="t ellipsis">{player.current.title}</div>
-        <div class="s ellipsis">{artistNames(player.current)}</div>
+  {#each entries as en (en.key)}
+    <div animate:flip={{ duration: settings.s.reduceMotion ? 0 : 200 }}>
+      {#if en.i === 0 && idx > 0}<div class="label">Played</div>{/if}
+      {#if en.i === idx}
+        <div class="label first" bind:this={nowEl}>Now playing</div>
+      {/if}
+      <div class="row-slot">
+        {#if en.i === idx}
+          <div class="row now" transition:fade={{ duration: settings.s.reduceMotion ? 0 : 200 }}>
+            <div class="th"><Art src={en.it.thumb} size={84} radius={6} /></div>
+            <div class="m">
+              <div class="t ellipsis">{en.it.title}</div>
+              <div class="s ellipsis">{artistNames(en.it)}</div>
+            </div>
+            <Eq playing={player.snap.playing} />
+          </div>
+        {:else}
+          {@render qrow(en, en.i < idx)}
+        {/if}
       </div>
-      <Eq playing={player.snap.playing} />
+      {#if en.i === idx}
+        <div class="label">
+          <span>Up next</span>
+          {#if player.snap.shuffle}<span class="pill">Shuffled</span>{/if}
+          <button class="save" onclick={savePlaylist} disabled={!q.length}><ListPlus size={14} /> Save as playlist</button>
+        </div>
+      {/if}
     </div>
-  {/if}
-
-  <div class="label">
-    <span>Up next</span>
-    {#if player.snap.shuffle}<span class="pill">Shuffled</span>{/if}
-    <button class="save" onclick={savePlaylist} disabled={!q.length}><ListPlus size={14} /> Save as playlist</button>
-  </div>
-  {#if !upNext.length}
-    <div class="empty">Nothing queued. Autoplay will pick similar songs.</div>
-  {/if}
-  {#each upNext as en (en.key)}
-    {@render qrow(en, false)}
   {/each}
+  {#if !upNext.length}<div class="empty">Nothing queued. Autoplay will pick similar songs.</div>{/if}
   {#if loadingMore}
     <div class="more" transition:fade={{ duration: 120 }}><LoaderCircle size={14} class="spin" /> Loading more</div>
   {/if}
@@ -383,6 +386,8 @@
   .dark .row:hover {
     background: rgba(255, 255, 255, 0.1);
   }
+  .row-slot { display: grid; height: 56px; }
+  .row-slot > .row { grid-area: 1 / 1; }
   .now {
     grid-template-columns: 42px minmax(0, 1fr) auto;
     background: rgba(255, 255, 255, 0.06);
@@ -404,6 +409,8 @@
     margin-top: 2px;
   }
   .d {
+    min-width: 32px;
+    text-align: right;
     font-size: 12px;
     color: var(--text-3);
     font-variant-numeric: tabular-nums;

@@ -182,7 +182,7 @@
     <ContextMenu />
     <Toast />
     <CookieDialog bind:open={cookieOpen} />
-    {#if ui.searchOpen}<SearchPopup />{/if}
+    {#if ui.searchOpen}<SearchPopup bar={nav.route.name === "home"} />{/if}
   </div>
 {/if}
 

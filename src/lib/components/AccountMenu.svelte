@@ -63,7 +63,7 @@
 <style>
   .account { position: relative; }
   .avatar { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--surface-active); color: var(--text-2); }
-  .menu { position: absolute; top: 40px; right: 0; width: 236px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-raised); box-shadow: 0 12px 32px #0006; }
+  .menu { position: absolute; top: 40px; left: 0; width: 236px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-raised); box-shadow: 0 12px 32px #0006; }
   .who { padding: 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
   .name { font-size: 13px; font-weight: 600; }
   .handle { margin-top: 3px; font-size: 12px; color: var(--text-3); }

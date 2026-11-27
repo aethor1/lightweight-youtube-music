@@ -1,53 +1,12 @@
+// [before the name, after the name]. Without a name the two halves just join: "Still up?"
 const phrases = {
-  "late-night": [
-    "Burning the midnight oil{name}?",
-    "Still up{name}?",
-    "One more song{name}?",
-    "Keeping the night company{name}?",
-    "A soundtrack for the small hours{name}",
-    "Up late with the music{name}",
-  ],
-  "early-morning": [
-    "Early start{name}",
-    "Up with the sun{name}?",
-    "Rise and play{name}",
-    "First song of the day{name}?",
-    "Ease into the day{name}",
-    "Starting fresh{name}",
-  ],
-  morning: [
-    "Morning{name}",
-    "What's on today{name}?",
-    "Find your morning rhythm{name}",
-    "Ready to press play{name}?",
-    "A little music to start{name}?",
-    "Good to see you{name}",
-  ],
-  afternoon: [
-    "Afternoon{name}",
-    "Back at it{name}",
-    "Time for a music break{name}?",
-    "Keep the day moving{name}",
-    "What's the mood{name}?",
-    "Find your next favorite{name}",
-  ],
-  evening: [
-    "Evening{name}",
-    "Winding down{name}?",
-    "Set the evening mood{name}",
-    "How was your day{name}?",
-    "Something mellow{name}?",
-    "Your evening soundtrack awaits{name}",
-  ],
-  night: [
-    "Night owl mode{name}",
-    "A little night music{name}?",
-    "Take it easy{name}",
-    "Closing out the day{name}?",
-    "What's playing tonight{name}?",
-    "Time to unwind{name}",
-  ],
-};
+  "late-night": [["Still up", "?"], ["Can't sleep", "?"], ["Night owl hours", ""], ["One more song", "?"]],
+  "early-morning": [["Early start", ""], ["Rise and shine", ""], ["Up with the sun", ""], ["Morning already", "?"]],
+  morning: [["Morning", ""], ["Fresh start", ""], ["Let's get going", ""], ["Hey", ""]],
+  afternoon: [["Afternoon", ""], ["Back at it", ""], ["Music break", "?"], ["Keep it moving", ""]],
+  evening: [["Evening", ""], ["Winding down", "?"], ["Golden hour", ""], ["Long day", "?"]],
+  night: [["Lights low", ""], ["Quiet hours", ""], ["Late one", "?"], ["Easy night", ""]],
+} satisfies Record<string, [string, string][]>;
 
 type Bucket = keyof typeof phrases;
 const choices = new Map<Bucket, number>();
@@ -62,12 +21,8 @@ export function timeBucket(date = new Date()): Bucket {
   return "night";
 }
 
-function format(phrase: string, name: string | null): string {
-  const trimmed = name?.trim();
-  return phrase.replace("{name}", trimmed ? `, ${trimmed}` : "");
-}
-
-export function greeting(name: string | null, date = new Date()): string {
+/** The greeting split around the name, so the name can be styled on its own. */
+export function greeting(name: string | null, date = new Date()): { pre: string; name: string; post: string } {
   const bucket = timeBucket(date);
   const options = phrases[bucket];
   let choice = choices.get(bucket);
@@ -75,19 +30,7 @@ export function greeting(name: string | null, date = new Date()): string {
     choice = Math.floor(Math.random() * options.length);
     choices.set(bucket, choice);
   }
-  return format(options[choice], name);
+  const [pre, post] = options[choice];
+  const n = name?.trim() ?? "";
+  return n ? { pre: `${pre}, `, name: n, post } : { pre, name: "", post };
 }
-
-export function __selfTest(): void {
-  for (const options of Object.values(phrases)) {
-    if (!options.length) throw new Error("Missing greeting phrases");
-    for (const phrase of options) {
-      const anonymous = format(phrase, null);
-      if (/undefined|,\s*(?:[?!]|$)|\{name\}/.test(anonymous)) {
-        throw new Error(`Invalid anonymous greeting: ${anonymous}`);
-      }
-    }
-  }
-}
-
-if (import.meta.env.DEV) __selfTest();

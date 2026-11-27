@@ -30,6 +30,9 @@ class PlayerStore {
     error: null,
     dur: 0,
   });
+  /** Direction of the last song change (1 = forward), for the slide animations. */
+  dir = $state<1 | -1>(1);
+  private requestedDir: { dir: 1 | -1; at: number } | null = null;
   /** Progress controls share a 4 Hz clock; only visible synced lyrics use frames. */
   pos = $state(0);
   lyricPos = $state(0);
@@ -60,6 +63,15 @@ class PlayerStore {
     const now = performance.now();
     this.base = this.extrapolate(now);
     const prevId = this.current?.id;
+    const nextId = s.index != null ? s.queue[s.index]?.id : undefined;
+    if (nextId !== prevId) {
+      const oldIndex = this.snap.index ?? -1;
+      const later = this.snap.queue.findIndex((it, i) => i > oldIndex && it.id === nextId);
+      const earlier = this.snap.queue.findIndex((it, i) => i < oldIndex && it.id === nextId);
+      this.dir = this.requestedDir && now - this.requestedDir.at < 3000
+        ? this.requestedDir.dir : later >= 0 ? 1 : earlier >= 0 ? -1 : 1;
+      this.requestedDir = null;
+    }
     this.snap = s;
     if (s.dur > 0) this.dur = s.dur;
     if (this.current?.id !== prevId) {
@@ -179,8 +191,16 @@ class PlayerStore {
     this.baseT = performance.now();
     api.seek(s);
   }
-  next = () => api.next();
-  prev = () => api.prev();
+  next = () => {
+    this.dir = 1;
+    this.requestedDir = { dir: 1, at: performance.now() };
+    return api.next();
+  };
+  prev = () => {
+    this.dir = -1;
+    this.requestedDir = { dir: -1, at: performance.now() };
+    return api.prev();
+  };
   volume(v: number) {
     this.snap.volume = v;
     api.volume(v);

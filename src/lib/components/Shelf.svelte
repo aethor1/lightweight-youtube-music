@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronLeft, ChevronRight } from "@lucide/svelte";
+  import { ChevronLeft, ChevronRight, Sparkles, TrendingUp, Palette, Podcast } from "@lucide/svelte";
   import type { Shelf } from "$lib/api";
   import { nav, open, playItem } from "$lib/nav.svelte";
   import { ui } from "$lib/ui.svelte";
@@ -21,6 +21,9 @@
   const items = $derived(limit ? shelf.items.slice(0, limit) : shelf.items);
   const cats = $derived(shelf.items.length > 0 && shelf.items.every((i) => i.kind === "category"));
   const hex = (c: string) => (/^#[0-9a-f]{6}$/i.test(c) ? c : null);
+  // Discover's top-level tiles get real icons; mood/genre tiles keep their colour stripe.
+  const ICONS = { "new releases": Sparkles, charts: TrendingUp, "moods & genres": Palette, podcasts: Podcast } as const;
+  const iconFor = (t: string) => ICONS[t.trim().toLowerCase() as keyof typeof ICONS];
   const tracks = $derived(shelf.items.filter((i) => i.kind === "song" || i.kind === "video"));
 
   function onScroll() {
@@ -54,8 +57,9 @@
     <div class="tiles">
       {#each items as it (it.id + it.title)}
         {@const c = hex(it.subtitle)}
-        <button class="tile" style:--stripe={c ?? "transparent"} onclick={() => nav.go({ name: "browse", id: it.id, hint: it })}>
-          <span class="stripe"></span>
+        {@const Icon = iconFor(it.title)}
+        <button class="tile" class:iconic={!!Icon} style:--stripe={c ?? "transparent"} onclick={() => nav.go({ name: "browse", id: it.id, hint: it })}>
+          {#if Icon}<span class="ico"><Icon size={17} /></span>{:else}<span class="stripe"></span>{/if}
           <span class="ellipsis">{it.title}</span>
         </button>
       {/each}
@@ -211,6 +215,21 @@
   .tile:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+  .tile.iconic {
+    gap: 12px;
+    height: 56px;
+    padding-left: 10px;
+  }
+  .ico {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--accent);
   }
   .stripe {
     position: absolute;

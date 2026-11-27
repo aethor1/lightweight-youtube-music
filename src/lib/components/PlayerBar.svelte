@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ListMusic, MicVocal, PictureInPicture2 } from "@lucide/svelte";
+  import { settings } from "$lib/settings.svelte";
   import { player } from "$lib/player.svelte";
   import { fly } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
@@ -13,6 +14,12 @@
   let { onMini }: { onMini: () => void } = $props();
   const cur = $derived(player.current);
 
+  function songSlide(_node: Element, { incoming }: { incoming: boolean }) {
+    const x = (incoming ? 1 : -1) * player.dir * 20;
+    return { duration: settings.s.reduceMotion ? 0 : 200, easing: cubicOut,
+      css: (t: number, u: number) => `opacity: ${t}; transform: translateX(${u * x}px)` };
+  }
+
   function openNp(tab: "lyrics" | "queue" = "lyrics") {
     if (!cur) return;
     ui.npTab = tab;
@@ -21,20 +28,20 @@
 </script>
 
 {#if cur}
-<footer class="bar" transition:fly={{ y: 88, duration: 180, easing: cubicOut }}>
+<footer class="bar" transition:fly={{ y: 88, duration: settings.s.reduceMotion ? 0 : 180, easing: cubicOut }}>
   <div class="left">
-    {#if cur}
+    {#key cur.id}
+      <div class="song" in:songSlide|global={{ incoming: true }} out:songSlide|global={{ incoming: false }}>
       <button class="art" class:hidden={ui.nowPlaying} onclick={() => openNp()} aria-label="Open now playing">
         <Art src={cur.thumb} size={160} radius={8} id="bar-art" />
         <span class="expand"></span>
       </button>
-      {#key cur.id}
-        <div class="meta" in:fly|global={{ y: 8, duration: 180, easing: cubicOut }}>
+        <div class="meta">
           <button class="title ellipsis" onclick={() => openNp()}>{cur.title}</button>
           <div class="sub ellipsis"><Artists artists={cur.artists} fallback={cur.subtitle} /></div>
         </div>
-      {/key}
-    {/if}
+      </div>
+    {/key}
   </div>
 
   <div class="center">
@@ -73,7 +80,9 @@
     background: var(--bg-raised);
     border-top: 1px solid var(--line);
   }
-  .left {
+  .left { display: grid; min-width: 0; }
+  .song {
+    grid-area: 1 / 1;
     display: flex;
     align-items: center;
     gap: 14px;

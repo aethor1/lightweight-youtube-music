@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ChevronDown, ListMusic, MicVocal } from "@lucide/svelte";
+  import { settings } from "$lib/settings.svelte";
   import { fade } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { img } from "$lib/api";
@@ -16,22 +17,22 @@
 
   // Short ease-out fade and nudge.
   function enter(_n: Element, { y = 10, delay = 0, duration = 200 }: { y?: number; delay?: number; duration?: number } = {}) {
-    return { delay, duration, easing: cubicOut, css: (t: number, u: number) => `opacity: ${t}; transform: translateY(${u * y}px)` };
+    return { delay: settings.s.reduceMotion ? 0 : delay, duration: settings.s.reduceMotion ? 0 : duration, easing: cubicOut, css: (t: number, u: number) => `opacity: ${t}; transform: translateY(${u * y}px)` };
   }
 
   // Shared-element morph: the artwork flies between the player bar thumbnail
   // and its big position here (FLIP).
   function delta(node: HTMLElement) {
-    const from = document.getElementById("bar-art")?.getBoundingClientRect();
+    const from = document.querySelectorAll("#bar-art").item(document.querySelectorAll("#bar-art").length - 1)?.getBoundingClientRect();
     const to = node.getBoundingClientRect();
     if (!from || !to.width) return null;
     return { dx: from.left - to.left, dy: from.top - to.top, s: from.width / to.width };
   }
   function artIn(node: HTMLElement) {
     const d = delta(node);
-    if (!d) return { duration: 0 };
+    if (!d || settings.s.reduceMotion) return { duration: 0 };
     return {
-      duration: 200,
+      duration: 300,
       easing: cubicOut,
       css: (_t: number, u: number) =>
         `transform-origin: 0 0; transform: translate(${d.dx * u}px, ${d.dy * u}px) scale(${1 - (1 - d.s) * u})`,
@@ -39,7 +40,7 @@
   }
   function artOut(node: HTMLElement) {
     const d = delta(node);
-    if (!d) return { duration: 0 };
+    if (!d || settings.s.reduceMotion) return { duration: 0 };
     return {
       duration: 200,
       easing: cubicOut,
@@ -53,15 +54,14 @@
   const tab = $derived(ui.npTab);
 
   function goAlbum() {
-    if (cur?.album?.id) {
-      ui.nowPlaying = false;
-      nav.go({ name: "browse", id: cur.album.id });
-    }
+    if (!cur?.album?.name) return;
+    ui.nowPlaying = false;
+    nav.go(cur.album.id ? { name: "browse", id: cur.album.id } : { name: "search", q: cur.album.name });
   }
 </script>
 
 {#if ui.nowPlaying}
-  <div class="np" in:fade={{ duration: 200 }} out:fade={{ duration: 200 }}>
+  <div class="np" class:reduced={settings.s.reduceMotion} in:fade={{ duration: settings.s.reduceMotion ? 0 : 280 }} out:fade={{ duration: settings.s.reduceMotion ? 0 : 200 }}>
     <FluidBackground art={cur?.thumb ?? ""} />
 
     <div class="top" data-tauri-drag-region>
@@ -80,17 +80,15 @@
         <div class="art-slot" bind:clientWidth={artWidth}>
           <div class="art-fly" in:artIn out:artOut>
             {#key cur?.thumb}
-              {#if artWidth > 0}
                 <img
                   class="art"
                   class:paused={!player.snap.playing}
-                  src={img(cur?.thumb, Math.min(900, Math.floor(artWidth * 2)))}
-                  loading="lazy"
+                  src={img(cur?.thumb, Math.min(900, Math.floor((artWidth || 460) * 2)))}
+                  loading="eager"
                   decoding="async"
                   alt=""
-                  in:fade={{ duration: 200 }}
+                  in:fade={{ duration: settings.s.reduceMotion ? 0 : 200 }}
                 />
-              {/if}
             {/key}
           </div>
         </div>
@@ -123,6 +121,9 @@
 {/if}
 
 <style>
+  .np.reduced :global(*) {
+    transition-duration: 0ms !important;
+  }
   .np {
     position: fixed;
     inset: 0;
