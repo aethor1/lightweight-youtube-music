@@ -55,8 +55,7 @@
       page = p;
       shelves = p.shelves;
       more = p.continuation;
-      if (!params && p.chips.length) chips = p.chips;
-      else if (!chips.length && p.chips.length) chips = p.chips;
+      if (p.chips.length && (!params || !chips.length)) chips = p.chips;
     } catch (e) {
       if (s !== serial) return;
       if (params) {

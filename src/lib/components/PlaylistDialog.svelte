@@ -49,33 +49,24 @@
     ui.playlistDialog = null;
   }
 
-  async function create() {
-    const t = title.trim();
-    if (!t || busy || !ids.length) return;
-    busy = true;
-    try {
-      await api.createPlaylist(t, ids);
-      clearBrowseCache();
-      ui.notify(`Created ${t}`);
-      close();
-    } catch (e) {
-      ui.notify(String(e));
-      busy = false;
-    }
-  }
-  async function add(p: Item) {
+  async function save(op: () => Promise<unknown>, done: string) {
     if (busy || !ids.length) return;
     busy = true;
     try {
-      await api.addToPlaylist(p.playlistId ?? p.id.replace(/^VL/, ""), ids);
+      await op();
       clearBrowseCache();
-      ui.notify(`Added to ${p.title}`);
+      ui.notify(done);
       close();
     } catch (e) {
       ui.notify(String(e));
       busy = false;
     }
   }
+  function create() {
+    const t = title.trim();
+    if (t) save(() => api.createPlaylist(t, ids), `Created ${t}`);
+  }
+  const add = (p: Item) => save(() => api.addToPlaylist(p.playlistId ?? p.id.replace(/^VL/, ""), ids), `Added to ${p.title}`);
 
   function onkey(e: KeyboardEvent) {
     if (!ui.playlistDialog) return;

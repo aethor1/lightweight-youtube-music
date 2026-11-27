@@ -42,7 +42,7 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-pub fn param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
+fn param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
     url.split(['?', '&']).find_map(|p| p.strip_prefix(key)?.strip_prefix('='))
 }
 
@@ -76,10 +76,17 @@ fn cmd(path: &PathBuf) -> Command {
     c
 }
 
+/// yt-dlp's last ERROR line, short enough for the UI.
+pub fn ytdlp_err(stderr: &[u8]) -> String {
+    let err = String::from_utf8_lossy(stderr);
+    let line = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or(err.trim());
+    line.trim_start_matches("ERROR: ").chars().take(200).collect()
+}
+
 pub struct Resolver {
     yt: Arc<Yt>,
-    pub ytdlp: PathBuf,
-    pub deno: PathBuf,
+    ytdlp: PathBuf,
+    deno: PathBuf,
     heads: Mutex<HashMap<String, Src>>,
     fulls: Mutex<HashMap<String, Src>>,
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -161,11 +168,6 @@ impl Resolver {
         Ok(s)
     }
 
-    /// Cheap warm-up for hover: the head URL only (no yt-dlp process).
-    pub async fn prewarm(&self, id: &str) {
-        let _ = self.head(id).await;
-    }
-
     async fn visitor(&self) -> Option<String> {
         let get = || self.yt.context()["client"]["visitorData"].as_str().map(str::to_string);
         if let Some(v) = get() {
@@ -209,18 +211,21 @@ impl Resolver {
         Src::from_url(f["url"].as_str().unwrap().to_string(), clen).ok_or_else(|| anyhow!("no content length"))
     }
 
+    /// yt-dlp with deno wired up for YouTube's JS challenges.
+    pub fn ytdlp_cmd(&self) -> Command {
+        let mut c = cmd(&self.ytdlp);
+        c.arg("--js-runtimes").arg(format!("deno:{}", self.deno.display()));
+        c
+    }
+
     async fn ytdlp_url(&self, id: &str) -> Result<Src> {
         let _p = self.full_sem.acquire().await?;
-        let mut c = cmd(&self.ytdlp);
-        c.arg("--js-runtimes")
-            .arg(format!("deno:{}", self.deno.display()))
-            .args(["-g", "-f", "140/bestaudio[ext=m4a]", "--no-playlist", "--no-warnings"])
+        let mut c = self.ytdlp_cmd();
+        c.args(["-g", "-f", "140/bestaudio[ext=m4a]", "--no-playlist", "--no-warnings"])
             .arg(format!("https://music.youtube.com/watch?v={id}"));
         let res = tokio::time::timeout(Duration::from_secs(60), c.output()).await.map_err(|_| anyhow!("timed out resolving audio"))??;
         if !res.status.success() {
-            let err = String::from_utf8_lossy(&res.stderr);
-            let line = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or(err.trim());
-            bail!("{}", line.trim_start_matches("ERROR: ").chars().take(200).collect::<String>());
+            bail!("{}", ytdlp_err(&res.stderr));
         }
         let out = String::from_utf8_lossy(&res.stdout);
         let url = out.lines().find(|l| l.starts_with("http")).ok_or_else(|| anyhow!("no audio url"))?.trim().to_string();

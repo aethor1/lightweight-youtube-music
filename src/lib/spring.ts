@@ -10,9 +10,7 @@ export interface SpringOpts {
 export const presets = {
   snappy: { stiffness: 945, damping: 51 },
   smooth: { stiffness: 427.5, damping: 37.5 },
-  gentle: { stiffness: 247.5, damping: 28.5 },
   bouncy: { stiffness: 765, damping: 25.5 },
-  lyric: { stiffness: 140, damping: 22 },
 } satisfies Record<string, SpringOpts>;
 
 export type Preset = keyof typeof presets;
@@ -82,23 +80,19 @@ interface RiseOpts {
   y?: number;
   x?: number;
   scale?: number;
-  delay?: number;
   preset?: Preset;
-  blur?: number;
 }
 
-/** Spring-driven fly/scale/blur-in. Overshoot is allowed on transform, not opacity. */
-export function rise(_node: Element, { y = 14, x = 0, scale = 1, delay = 0, preset = "smooth", blur = 0 }: RiseOpts = {}) {
+/** Spring-driven fly/scale-in. Overshoot is allowed on transform, not opacity. */
+export function rise(_node: Element, { y = 14, x = 0, scale = 1, preset = "smooth" }: RiseOpts = {}) {
   const { ms, ease } = springEase(presets[preset]);
   return {
-    delay,
     duration: ms,
     easing: ease,
     css: (t: number, u: number) => {
       const o = Math.min(1, Math.max(0, t * 1.6));
       const s = 1 - (1 - scale) * u;
-      const b = blur ? `filter: blur(${Math.max(0, u * blur)}px);` : "";
-      return `transform: translate(${u * x}px, ${u * y}px) scale(${s}); opacity: ${o}; ${b}`;
+      return `transform: translate(${u * x}px, ${u * y}px) scale(${s}); opacity: ${o}`;
     },
   };
 }
@@ -111,10 +105,9 @@ export function sink(_node: Element, { duration = 140, y = -6 }: { duration?: nu
   };
 }
 
-export function pop(_node: Element, { preset = "bouncy", from = 0.6, delay = 0 }: { preset?: Preset; from?: number; delay?: number } = {}) {
+export function pop(_node: Element, { preset = "bouncy", from = 0.6 }: { preset?: Preset; from?: number } = {}) {
   const { ms, ease } = springEase(presets[preset]);
   return {
-    delay,
     duration: ms,
     easing: ease,
     css: (t: number, u: number) => `transform: scale(${1 - (1 - from) * u}); opacity: ${Math.min(1, t * 2)}`,

@@ -152,10 +152,6 @@
     outline: 2px solid var(--accent);
     outline-offset: 3px;
   }
-  .switch:disabled {
-    opacity: 0.4;
-    pointer-events: none;
-  }
   .knob {
     position: absolute;
     top: 3px;
@@ -193,9 +189,5 @@
   .btn:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
-  }
-  .btn:disabled {
-    opacity: 0.4;
-    pointer-events: none;
   }
 </style>

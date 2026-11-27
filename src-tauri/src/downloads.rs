@@ -83,20 +83,13 @@ impl Downloads {
 
     async fn fetch(&self, id: &str) -> Result<()> {
         std::fs::create_dir_all(&self.dir)?;
-        let mut c = tokio::process::Command::new(&self.res.ytdlp);
-        #[cfg(windows)]
-        c.creation_flags(0x0800_0000);
-        c.kill_on_drop(true)
-            .arg("--js-runtimes")
-            .arg(format!("deno:{}", self.res.deno.display()))
-            .args(["-f", "140/bestaudio[ext=m4a]", "--no-playlist", "--no-progress", "--quiet", "--no-warnings", "--no-mtime", "-o"])
+        let mut c = self.res.ytdlp_cmd();
+        c.args(["-f", "140/bestaudio[ext=m4a]", "--no-playlist", "--no-progress", "--quiet", "--no-warnings", "--no-mtime", "-o"])
             .arg(self.dir.join("%(id)s.%(ext)s"))
             .arg(format!("https://music.youtube.com/watch?v={id}"));
         let res = tokio::time::timeout(Duration::from_secs(600), c.output()).await.map_err(|_| anyhow!("download timed out"))??;
         if !res.status.success() {
-            let err = String::from_utf8_lossy(&res.stderr);
-            let line = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or(err.trim());
-            return Err(anyhow!("{}", line.trim_start_matches("ERROR: ").chars().take(200).collect::<String>()));
+            return Err(anyhow!("{}", crate::resolver::ytdlp_err(&res.stderr)));
         }
         if !self.dir.join(format!("{id}.m4a")).exists() {
             return Err(anyhow!("download finished but no m4a was produced"));

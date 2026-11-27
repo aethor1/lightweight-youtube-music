@@ -1,4 +1,4 @@
-﻿//! Minimal InnerTube (YouTube Music internal API) client.
+//! Minimal InnerTube (YouTube Music internal API) client.
 
 use crate::{models::*, parse};
 use anyhow::{anyhow, Context, Result};

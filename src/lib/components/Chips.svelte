@@ -50,8 +50,4 @@
   button.on:hover {
     filter: brightness(1.08);
   }
-  button:disabled {
-    opacity: 0.45;
-    pointer-events: none;
-  }
 </style>

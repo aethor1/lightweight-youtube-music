@@ -214,7 +214,6 @@
     width: 100%;
   }
   .art-slot {
-    width: 100%;
     /* Height follows the window so the controls below never get pushed into the column's edge. */
     width: min(100%, 460px, max(140px, calc(100vh - 400px)));
     aspect-ratio: 1;

@@ -1,14 +1,9 @@
-//! Catalog features beyond plain browse/search: home chips, Discover,
+//! Catalog features beyond plain browse/search: Discover
 //! and editing the signed-in user's playlists.
 
 use crate::{models::*, parse, yt::Yt};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
-
-/// Home feed. `params` comes from a `Chip` to filter by mood.
-pub async fn home(yt: &Yt, params: Option<&str>) -> Result<Page> {
-    yt.browse_with("FEmusic_home", params).await
-}
 
 /// Discover: new releases, charts, moods & genres (Kind::Category items).
 /// Explore already carries the mood tiles; if it ever stops, append the

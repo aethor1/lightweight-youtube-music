@@ -41,13 +41,7 @@
   --playerbar: 88px;
   --font: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 
-  /* fallbacks until springs are installed from JS */
-  --spring-snappy: cubic-bezier(0.2, 0.9, 0.2, 1);
-  --spring-snappy-ms: 214ms;
-  --spring-smooth: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --spring-smooth-ms: 348ms;
-  --spring-gentle: cubic-bezier(0.25, 0.8, 0.25, 1);
-  --spring-gentle-ms: 536ms;
+  /* fallback until springs are installed from JS */
   --spring-bouncy: cubic-bezier(0.3, 1.4, 0.5, 1);
   --spring-bouncy-ms: 402ms;
 

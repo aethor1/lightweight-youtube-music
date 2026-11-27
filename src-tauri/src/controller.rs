@@ -308,10 +308,12 @@ impl Controller {
         });
     }
 
-    /// Hover warm-up from the UI: resolve the fast URL only.
+    /// Hover warm-up from the UI: resolve the fast URL only (no yt-dlp process).
     pub fn prewarm(&self, id: String) {
         let r = self.res.clone();
-        tauri::async_runtime::spawn(async move { r.prewarm(&id).await });
+        tauri::async_runtime::spawn(async move {
+            let _ = r.head(&id).await;
+        });
     }
 
     fn on_audio(self: &Arc<Self>, e: audio::Evt) {
@@ -609,9 +611,9 @@ impl Controller {
         match cur {
             Some(c) if i < c => st.index = Some(c - 1),
             Some(c) if i == c => {
-                // Removing the last upcoming song stops instead of replaying played history.
+                // Removing the last upcoming song (or the only one) stops instead of replaying played history.
                 if c >= st.queue.len() {
-                    st.index = if st.queue.is_empty() { None } else { Some(st.queue.len() - 1) };
+                    st.index = st.queue.len().checked_sub(1);
                     st.playing = false;
                     st.pos = 0.0;
                     drop(st);
@@ -620,15 +622,6 @@ impl Controller {
                     self.emit();
                     return;
                 }
-                if st.queue.is_empty() {
-                    st.index = None;
-                    drop(st);
-                    self.stop_stream();
-                    let _ = self.audio.send(audio::Cmd::Stop);
-                    self.emit();
-                    return;
-                }
-                st.index = Some(c.min(st.queue.len() - 1));
                 drop(st);
                 self.load(false);
                 return;

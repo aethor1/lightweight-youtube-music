@@ -27,9 +27,12 @@
   }
   function run(f: () => unknown) {
     return () => {
-      Promise.resolve()
-        .then(f)
-        .catch((e) => ui.notify(String(e)));
+      // Run before close(): the actions read `it`, which clears with the menu.
+      try {
+        Promise.resolve(f()).catch((e) => ui.notify(String(e)));
+      } catch (e) {
+        ui.notify(String(e));
+      }
       close();
     };
   }
@@ -55,13 +58,6 @@
     const items = await loadTracks(x);
     if (!items.length) return ui.notify("No songs to save");
     ui.playlistDialog = { items };
-  }
-  async function downloadAll(x: typeof it) {
-    if (!x) return;
-    const items = await loadTracks(x);
-    if (!items.length) return ui.notify("No songs to download");
-    await downloads.add(items);
-    ui.notify(`Downloading ${items.length} songs`);
   }
 </script>
 
@@ -105,7 +101,7 @@
         >
         <button role="menuitem" onclick={run(() => saveAsPlaylist(it))}><ListPlus size={15} /> Save as new playlist</button>
         <div class="sep"></div>
-        <button role="menuitem" onclick={run(() => downloadAll(it))}><Download size={15} /> Download</button>
+        <button role="menuitem" onclick={run(() => it && downloads.addAll(it))}><Download size={15} /> Download</button>
       {/if}
     {/if}
   </div>

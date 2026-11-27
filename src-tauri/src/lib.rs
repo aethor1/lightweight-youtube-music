@@ -48,12 +48,8 @@ fn load_settings(dir: &PathBuf) -> Settings {
 fn apply_hotkeys(app: &AppHandle, on: bool) {
     let gs = app.global_shortcut();
     for sc in hotkeys() {
-        if on {
-            if !gs.is_registered(sc) {
-                let _ = gs.register(sc);
-            }
-        } else if gs.is_registered(sc) {
-            let _ = gs.unregister(sc);
+        if on != gs.is_registered(sc) {
+            let _ = if on { gs.register(sc) } else { gs.unregister(sc) };
         }
     }
 }
@@ -161,7 +157,7 @@ async fn account(st: State<'_, AppState>) -> R<Option<Account>> {
 
 #[tauri::command]
 async fn home(st: State<'_, AppState>, params: Option<String>) -> R<Page> {
-    catalog::home(&st.yt, params.as_deref()).await.map_err(e)
+    st.yt.browse_with("FEmusic_home", params.as_deref()).await.map_err(e)
 }
 
 #[tauri::command]
@@ -243,12 +239,17 @@ async fn more(st: State<'_, AppState>, token: String) -> R<Page> {
 
 #[tauri::command]
 async fn get_lyrics(st: State<'_, AppState>, item: Item) -> R<lyrics::Lyrics> {
+    Ok(lyrics_for(&st, &item).await)
+}
+
+/// Cached per song; shared by the lyrics view and the /now endpoint.
+async fn lyrics_for(st: &AppState, item: &Item) -> lyrics::Lyrics {
     if let Some(l) = st.lyrics.lock().get(&item.id).cloned() {
-        return Ok(l);
+        return l;
     }
-    let l = lyrics::fetch(&st.yt, &item).await;
+    let l = lyrics::fetch(&st.yt, item).await;
     st.lyrics.lock().insert(item.id.clone(), l.clone());
-    Ok(l)
+    l
 }
 
 #[tauri::command]
@@ -510,7 +511,7 @@ mod live {
 
         // Hover prewarm (URL only), then click.
         let third = radio.iter().rev().find(|i| i.id != song.id && i.id != next.id).unwrap();
-        r.prewarm(&third.id).await;
+        let _ = r.head(&third.id).await;
         let (st3, _src3, open, first) = first_audio(&r, None, &third.id).await;
         eprintln!("HOVERED  resolve {open}ms, first decoded samples {first}ms");
         st3.cancel();

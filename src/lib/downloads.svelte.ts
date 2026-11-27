@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { SvelteMap } from "svelte/reactivity";
 import { api, type DownloadEvt, type Item } from "./api";
+import { loadTracks } from "./nav.svelte";
 import { ui } from "./ui.svelte";
 
 class Downloads {
@@ -9,7 +10,6 @@ class Downloads {
   st = new SvelteMap<string, DownloadEvt["state"]>();
   loaded = $state(false);
   private ids = $derived(new Set(this.items.map((i) => i.id)));
-  private started = false;
 
   has(id: string) {
     return this.ids.has(id);
@@ -31,8 +31,6 @@ class Downloads {
   }
 
   init() {
-    if (this.started) return;
-    this.started = true;
     this.refresh();
     listen<DownloadEvt>("download", (e) => {
       const { id, state, error } = e.payload;
@@ -53,6 +51,14 @@ class Downloads {
       for (const t of tracks) this.st.delete(t.id);
       throw e;
     }
+  }
+
+  /** Every track of an album/playlist. */
+  async addAll(it: { id: string }) {
+    const items = await loadTracks(it);
+    if (!items.length) return ui.notify("No songs to download");
+    await this.add(items);
+    ui.notify(`Downloading ${items.length} songs`);
   }
 
   async remove(id: string) {

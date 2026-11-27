@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Disc3, ListPlus, LoaderCircle, MoreHorizontal, Trash2, User, X } from "@lucide/svelte";
+  import { Disc3, ListPlus, LoaderCircle, MoreHorizontal, Trash2, User } from "@lucide/svelte";
   import { tick } from "svelte";
   import { fade } from "svelte/transition";
   import { api, artistNames, fmtTime, type Item } from "$lib/api";

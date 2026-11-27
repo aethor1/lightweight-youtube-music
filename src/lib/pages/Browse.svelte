@@ -2,7 +2,7 @@
   import { ArrowDownToLine, Check, Shuffle } from "@lucide/svelte";
   import { api, fmtTime, img, type Item, type Page, type Shelf as S } from "$lib/api";
   import { downloads } from "$lib/downloads.svelte";
-  import { cachedBrowse, loadTracks, playItem } from "$lib/nav.svelte";
+  import { cachedBrowse, playItem } from "$lib/nav.svelte";
   import { player } from "$lib/player.svelte";
   import { ui } from "$lib/ui.svelte";
   import Art from "$lib/components/Art.svelte";
@@ -72,16 +72,6 @@
 
   const allDone = $derived(tracks.length > 0 && tracks.every((t) => downloads.has(t.id)));
   const dling = $derived(tracks.some((t) => downloads.busy(t.id)));
-  async function downloadAll() {
-    try {
-      const all = await loadTracks({ id });
-      if (!all.length) return ui.notify("No songs to download");
-      await downloads.add(all);
-      ui.notify(`Downloading ${all.length} songs`);
-    } catch (e) {
-      ui.notify(String(e));
-    }
-  }
 </script>
 
 <div class="browse">
@@ -123,7 +113,7 @@
           <div class="actions">
             <button class="play press" onclick={() => playAll()} disabled={!page}><Glyph name="play" size={18} /> Play</button>
             <button class="ghost press" onclick={() => playAll(true)} disabled={!page}><Shuffle size={16} /> Shuffle</button>
-            <button class="ghost press" onclick={downloadAll} disabled={!page || !tracks.length || allDone || dling}>
+            <button class="ghost press" onclick={() => downloads.addAll({ id }).catch((e) => ui.notify(String(e)))} disabled={!page || !tracks.length || allDone || dling}>
               {#if allDone}<Check size={16} /> Downloaded{:else}<ArrowDownToLine size={16} /> {dling ? "Downloading" : "Download"}{/if}
             </button>
           </div>

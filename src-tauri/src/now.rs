@@ -17,9 +17,8 @@ pub fn spawn(app: AppHandle) {
     std::thread::Builder::new()
         .name("now-endpoint".into())
         .spawn(move || {
-            for conn in listener.incoming().flatten() {
+            for mut conn in listener.incoming().flatten() {
                 let _ = conn.set_read_timeout(Some(Duration::from_millis(500)));
-                let mut conn = conn;
                 let mut req = [0u8; 1024];
                 let n = conn.read(&mut req).unwrap_or(0);
                 let line = String::from_utf8_lossy(&req[..n]);
@@ -43,12 +42,7 @@ fn body(app: &AppHandle) -> String {
         let app = app.clone();
         let item = it.clone();
         tauri::async_runtime::spawn(async move {
-            let st = app.state::<AppState>();
-            if st.lyrics.lock().contains_key(&item.id) {
-                return;
-            }
-            let l = crate::lyrics::fetch(&st.yt, &item).await;
-            st.lyrics.lock().insert(item.id.clone(), l);
+            crate::lyrics_for(&app.state::<AppState>(), &item).await;
         });
     }
     json!({

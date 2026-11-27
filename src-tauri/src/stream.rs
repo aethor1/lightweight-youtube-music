@@ -159,9 +159,8 @@ impl Stream {
             let start = self.buf.lock().data.len() as u64;
             match self.fetch(&http, &url, start, end).await {
                 Ok(()) => fails = 0,
-                Err(e) if is_head => {
+                Err(_) if is_head => {
                     // Expired or refused: the full URL serves these bytes too.
-                    let _ = e;
                     self.buf.lock().head = None;
                 }
                 Err(e) => {
