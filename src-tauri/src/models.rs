@@ -83,13 +83,55 @@ pub struct Chip {
 }
 
 /// Persisted user settings (settings.json in the app data dir).
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     /// Ctrl+Alt+Space / Ctrl+Alt+Left/Right system-wide. Off by default.
     pub global_hotkeys: bool,
     /// Space, Ctrl+K, Ctrl+L, Shift+arrows inside the app. Off by default.
     pub in_app_shortcuts: bool,
+    pub launch_at_startup: bool,
+    pub start_minimized: bool,
+    pub close_to_tray: bool,
+    pub autoplay_radio: bool,
+    pub prewarm_next: bool,
+    pub accent_from_art: bool,
+    pub reduce_motion: bool,
+    pub show_greeting: bool,
+    pub now_endpoint: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            global_hotkeys: false,
+            in_app_shortcuts: false,
+            launch_at_startup: false,
+            start_minimized: false,
+            close_to_tray: true,
+            autoplay_radio: true,
+            prewarm_next: true,
+            accent_from_art: true,
+            reduce_motion: false,
+            show_greeting: true,
+            now_endpoint: true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Settings;
+
+    #[test]
+    fn old_settings_keep_defaults() {
+        let s: Settings = serde_json::from_str(r#"{"globalHotkeys":true}"#).unwrap();
+        assert!(s.global_hotkeys);
+        assert!(!s.in_app_shortcuts && !s.launch_at_startup && !s.start_minimized && !s.reduce_motion);
+        assert!(s.close_to_tray && s.autoplay_radio && s.prewarm_next && s.accent_from_art && s.show_greeting && s.now_endpoint);
+        let expected = Settings { global_hotkeys: true, ..Default::default() };
+        assert_eq!(serde_json::to_value(s).unwrap(), serde_json::to_value(expected).unwrap());
+    }
 }
 
 /// Progress of a user-requested offline download.

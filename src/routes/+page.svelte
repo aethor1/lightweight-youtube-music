@@ -59,6 +59,14 @@
     };
   });
 
+  $effect(() => {
+    document.documentElement.classList.toggle("reduce-motion", settings.s.reduceMotion);
+  });
+
+  $effect(() => {
+    player.updatePalette();
+  });
+
   // Surface playback errors.
   let lastErr: string | null = null;
   $effect(() => {

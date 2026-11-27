@@ -5,7 +5,7 @@ use crate::{
     audio,
     downloads::Downloads,
     media,
-    models::Item,
+    models::{Item, Settings},
     resolver::Resolver,
     stream::{Stream, StreamSource},
     yt::Yt,
@@ -52,6 +52,8 @@ struct State {
     /// Unix ms when `pos` was last updated by the audio thread.
     pos_at: i64,
     dur: f64,
+    autoplay_radio: bool,
+    prewarm_next: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -124,7 +126,7 @@ impl Controller {
             res,
             dl,
             audio,
-            st: Mutex::new(State { volume: 0.8, ..Default::default() }),
+            st: Mutex::new(State { volume: 0.8, autoplay_radio: true, prewarm_next: true, ..Default::default() }),
             cur: Mutex::new(None),
             next_up: Mutex::new(None),
             extending: AtomicBool::new(false),
@@ -139,6 +141,20 @@ impl Controller {
             }
         });
         ctl
+    }
+
+    pub fn apply_settings(self: &Arc<Self>, s: &Settings) {
+        {
+            let mut st = self.st.lock();
+            st.autoplay_radio = s.autoplay_radio;
+            st.prewarm_next = s.prewarm_next;
+            if !s.prewarm_next {
+                if let Some(next) = self.next_up.lock().take() {
+                    next.cancel();
+                }
+            }
+        }
+        self.prefetch_next();
     }
 
     fn snapshot(st: &State) -> Snapshot {
@@ -279,6 +295,9 @@ impl Controller {
     fn prefetch_next(self: &Arc<Self>) {
         let next = {
             let st = self.st.lock();
+            if !st.prewarm_next {
+                return;
+            }
             st.index.and_then(|i| st.queue.get(i + 1)).map(|i| i.id.clone())
         };
         let next = next.filter(|id| self.dl.path(id).is_none());
@@ -295,10 +314,8 @@ impl Controller {
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
             let Ok(s) = Stream::open(me.res.clone(), id.clone(), false).await else { return };
-            let still_next = {
-                let st = me.st.lock();
-                st.index.and_then(|i| st.queue.get(i + 1)).is_some_and(|i| i.id == id)
-            };
+            let st = me.st.lock();
+            let still_next = st.prewarm_next && st.index.and_then(|i| st.queue.get(i + 1)).is_some_and(|i| i.id == id);
             let mut n = me.next_up.lock();
             if still_next && n.is_none() {
                 *n = Some(s);
@@ -310,6 +327,9 @@ impl Controller {
 
     /// Hover warm-up from the UI: resolve the fast URL only (no yt-dlp process).
     pub fn prewarm(&self, id: String) {
+        if !self.st.lock().prewarm_next {
+            return;
+        }
         let r = self.res.clone();
         tauri::async_runtime::spawn(async move {
             let _ = r.head(&id).await;
@@ -418,6 +438,9 @@ impl Controller {
 
     /// Extend Up next with radio from the last queued song (user scrolled to the bottom).
     pub fn queue_more(self: &Arc<Self>) {
+        if !self.st.lock().autoplay_radio {
+            return;
+        }
         let seed = self.st.lock().queue.last().map(|i| i.id.clone());
         let Some(seed) = seed else { return };
         if self.extending.swap(true, Ordering::SeqCst) {
@@ -438,6 +461,9 @@ impl Controller {
     /// Append unseen radio items, up to `cap` items ahead of the current one. True if any were added.
     fn append_radio(&self, radio: Vec<Item>, cap: Option<usize>) -> bool {
         let mut st = self.st.lock();
+        if !st.autoplay_radio {
+            return false;
+        }
         let before = st.queue.len();
         let mut ahead = before.saturating_sub(st.index.map_or(0, |i| i + 1));
         for it in radio {
@@ -453,6 +479,12 @@ impl Controller {
     }
 
     fn extend_with_radio(self: &Arc<Self>, seed: String, then_advance: bool) {
+        if !self.st.lock().autoplay_radio {
+            if then_advance {
+                self.stop_at_end();
+            }
+            return;
+        }
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
             let Ok(radio) = me.yt.radio(&seed).await else {

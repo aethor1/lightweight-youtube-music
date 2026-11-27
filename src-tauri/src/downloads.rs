@@ -45,6 +45,34 @@ impl Downloads {
         self.items.lock().clone()
     }
 
+    pub fn size(&self) -> u64 {
+        std::fs::read_dir(&self.dir).into_iter().flatten().flatten()
+            .filter_map(|entry| entry.metadata().ok())
+            .filter(|meta| meta.is_file())
+            .map(|meta| meta.len())
+            .sum()
+    }
+
+    pub fn remove_all(&self) -> Result<()> {
+        // Leave active downloads alone; they could recreate files after removal.
+        let busy = self.busy.lock();
+        if !busy.is_empty() {
+            return Err(anyhow!("Wait for downloads to finish before removing them all"));
+        }
+        for item in self.list() {
+            self.remove(&item.id)?;
+        }
+        if self.dir.exists() {
+            for entry in std::fs::read_dir(&self.dir)? {
+                let entry = entry?;
+                if entry.file_type()?.is_file() {
+                    std::fs::remove_file(entry.path())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn emit(&self, id: &str, state: &str, error: Option<String>) {
         let _ = self.app.emit("download", DownloadEvt { id: id.to_string(), state: state.to_string(), error });
     }
@@ -97,13 +125,17 @@ impl Downloads {
         Ok(())
     }
 
-    pub fn remove(&self, id: &str) {
+    pub fn remove(&self, id: &str) -> Result<()> {
         if !valid_id(id) {
-            return;
+            return Ok(());
         }
-        let _ = std::fs::remove_file(self.dir.join(format!("{id}.m4a")));
+        match std::fs::remove_file(self.dir.join(format!("{id}.m4a"))) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
         self.items.lock().retain(|i| i.id != id);
         self.save();
         self.emit(id, "removed", None);
+        Ok(())
     }
 }

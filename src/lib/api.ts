@@ -11,6 +11,15 @@ export interface Chip {
 export interface Settings {
   globalHotkeys: boolean;
   inAppShortcuts: boolean;
+  launchAtStartup: boolean;
+  startMinimized: boolean;
+  closeToTray: boolean;
+  autoplayRadio: boolean;
+  prewarmNext: boolean;
+  accentFromArt: boolean;
+  reduceMotion: boolean;
+  showGreeting: boolean;
+  nowEndpoint: boolean;
 }
 
 export interface DownloadEvt {
@@ -105,6 +114,9 @@ export const api = {
   download: (items: Item[]) => invoke<void>("download", { items }),
   downloads: () => invoke<Item[]>("downloads"),
   removeDownload: (id: string) => invoke<void>("remove_download", { id }),
+  downloadsSize: () => invoke<number>("downloads_size"),
+  removeAllDownloads: () => invoke<void>("remove_all_downloads"),
+  clearCache: () => invoke<void>("clear_cache"),
   getSettings: () => invoke<Settings>("get_settings"),
   setSettings: (s: Settings) => invoke<void>("set_settings", { s }),
   search: (q: string) => invoke<Page>("search", { q }),

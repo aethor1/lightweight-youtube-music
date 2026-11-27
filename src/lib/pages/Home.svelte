@@ -12,6 +12,7 @@
   import { api, type Chip, type Shelf as S } from "$lib/api";
   import { greeting, timeBucket } from "$lib/greeting";
   import { ui } from "$lib/ui.svelte";
+  import { settings } from "$lib/settings.svelte";
   import Chips from "$lib/components/Chips.svelte";
   import MyLibrary from "$lib/components/MyLibrary.svelte";
   import QuickPicks from "$lib/components/QuickPicks.svelte";
@@ -125,7 +126,7 @@
 
 <div class="home">
   <div class="greeting-row">
-    <h1 style:--greeting-colors={colors}>{greet}</h1>
+    {#if settings.s.showGreeting}<h1 style:--greeting-colors={colors}>{greet}</h1>{/if}
     <label class="home-search">
       <Search size={18} aria-hidden="true" />
       <input

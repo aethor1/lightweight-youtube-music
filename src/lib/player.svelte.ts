@@ -1,5 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { api, img, type Item, type Snapshot } from "./api";
+import { settings } from "./settings.svelte";
 
 function hex([r, g, b]: number[]) {
   return `rgb(${r} ${g} ${b})`;
@@ -133,13 +134,20 @@ class PlayerStore {
     this.raf = requestAnimationFrame(this.frame);
   };
 
-  private async updatePalette() {
+  async updatePalette() {
+    if (!settings.s.accentFromArt) {
+      this.lastThumb = "";
+      const root = document.documentElement.style;
+      ["--accent", "--c1", "--c2", "--c3", "--c4"].forEach((p) => root.removeProperty(p));
+      this.colors = ["#2a1d3a", "#142538", "#3a1f26", "#1c2a22"];
+      return;
+    }
     const t = this.current?.thumb;
     if (!t || t === this.lastThumb) return;
     this.lastThumb = t;
     try {
       const cols = await api.palette(t);
-      if (this.lastThumb !== t || cols.length < 2) return;
+      if (!settings.s.accentFromArt || this.lastThumb !== t || cols.length < 2) return;
       const accent = lift(cols[cols.length - 1]);
       const base = cols.slice(0, -1);
       while (base.length < 4) base.push(base[base.length % Math.max(1, base.length)] ?? accent);

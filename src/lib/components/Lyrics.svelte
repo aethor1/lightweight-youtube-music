@@ -2,6 +2,9 @@
   import type { Lyrics } from "$lib/api";
   // Per-song cache (module-level) so remounts / revisits never refetch or flash a loader.
   const cache = new Map<string, Lyrics>();
+  export function clearLyricsCache() {
+    cache.clear();
+  }
 </script>
 
 <script lang="ts">

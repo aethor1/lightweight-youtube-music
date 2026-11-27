@@ -46,11 +46,11 @@
   --spring-bouncy-ms: 402ms;
 
   transition:
-    --accent 0.6s ease-out,
-    --c1 0.6s ease-out,
-    --c2 0.6s ease-out,
-    --c3 0.6s ease-out,
-    --c4 0.6s ease-out;
+    --accent 0.2s ease-out,
+    --c1 0.2s ease-out,
+    --c2 0.2s ease-out,
+    --c3 0.2s ease-out,
+    --c4 0.2s ease-out;
 }
 
 * {
@@ -146,10 +146,19 @@ img {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  :root,
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+html.reduce-motion,
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
 }

@@ -23,6 +23,7 @@ use tauri::{
     AppHandle, Emitter, Manager, State, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 pub struct AppState {
     yt: Arc<yt::Yt>,
@@ -52,6 +53,14 @@ fn apply_hotkeys(app: &AppHandle, on: bool) {
             let _ = if on { gs.register(sc) } else { gs.unregister(sc) };
         }
     }
+}
+
+fn apply_autostart(app: &AppHandle, on: bool) -> R<()> {
+    let auto = app.autolaunch();
+    if auto.is_enabled().map_err(e)? != on {
+        if on { auto.enable() } else { auto.disable() }.map_err(e)?;
+    }
+    Ok(())
 }
 
 type R<T> = Result<T, String>;
@@ -206,8 +215,23 @@ fn downloads(st: State<AppState>) -> Vec<Item> {
 }
 
 #[tauri::command]
-fn remove_download(st: State<AppState>, id: String) {
-    st.dl.remove(&id)
+fn remove_download(st: State<AppState>, id: String) -> R<()> {
+    st.dl.remove(&id).map_err(e)
+}
+
+#[tauri::command]
+fn downloads_size(st: State<AppState>) -> u64 {
+    st.dl.size()
+}
+
+#[tauri::command]
+fn remove_all_downloads(st: State<AppState>) -> R<()> {
+    st.dl.remove_all().map_err(e)
+}
+
+#[tauri::command]
+fn clear_cache(st: State<AppState>) {
+    st.lyrics.lock().clear();
 }
 
 #[tauri::command]
@@ -216,10 +240,13 @@ fn get_settings(st: State<AppState>) -> Settings {
 }
 
 #[tauri::command]
-fn set_settings(app: AppHandle, st: State<AppState>, s: Settings) {
+fn set_settings(app: AppHandle, st: State<AppState>, s: Settings) -> R<()> {
+    apply_autostart(&app, s.launch_at_startup)?;
+    std::fs::write(st.data_dir.join("settings.json"), serde_json::to_string(&s).map_err(e)?).map_err(e)?;
     apply_hotkeys(&app, s.global_hotkeys);
-    let _ = std::fs::write(st.data_dir.join("settings.json"), serde_json::to_string(&s).unwrap_or_default());
+    st.ctl.apply_settings(&s);
     *st.settings.lock() = s;
+    Ok(())
 }
 
 #[tauri::command]
@@ -329,6 +356,7 @@ fn show_main(app: &AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
         .plugin(
             // Registered at runtime from settings (off by default), see apply_hotkeys.
             tauri_plugin_global_shortcut::Builder::new()
@@ -366,6 +394,9 @@ pub fn run() {
             let ctl = Controller::new(handle.clone(), yt.clone(), resolver, dl.clone());
             let settings = load_settings(&data_dir);
             apply_hotkeys(&handle, settings.global_hotkeys);
+            apply_autostart(&handle, settings.launch_at_startup)?;
+            ctl.apply_settings(&settings);
+            let minimized = settings.start_minimized || std::env::args().any(|a| a == "--minimized");
 
             // OS media controls (media keys, flyout).
             if let Some(win) = app.get_webview_window("main") {
@@ -417,13 +448,22 @@ pub fn run() {
 
             app.manage(AppState { yt, ctl, dl, settings: Mutex::new(settings), lyrics: Mutex::new(HashMap::new()), data_dir });
             now::spawn(handle.clone());
+            if !minimized {
+                show_main(&handle);
+            }
             Ok(())
         })
         .on_window_event(|win, ev| {
             if let WindowEvent::CloseRequested { api, .. } = ev {
                 if win.label() == "main" {
                     api.prevent_close();
-                    let _ = win.hide();
+                    let app = win.app_handle();
+                    let close_to_tray = app.state::<AppState>().settings.lock().close_to_tray;
+                    if close_to_tray {
+                        let _ = win.hide();
+                    } else {
+                        app.exit(0);
+                    }
                 }
             }
         })
@@ -431,7 +471,8 @@ pub fn run() {
             login, set_cookie, logout, account, home, search, browse, more, get_lyrics, get_palette, player_state, play,
             play_playlist, toggle, next, prev, seek, volume, jump, remove, move_item, enqueue, set_repeat, shuffle,
             discover, my_playlists, create_playlist, add_to_playlist,
-            prewarm, queue_more, download, downloads, remove_download, get_settings, set_settings
+            prewarm, queue_more, download, downloads, remove_download, downloads_size, remove_all_downloads,
+            clear_cache, get_settings, set_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

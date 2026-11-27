@@ -51,7 +51,7 @@
     <button onclick={() => win.toggleMaximize()} aria-label={maximized ? "Restore window" : "Maximize"}>
       {#if maximized}<Copy size={13} />{:else}<Square size={13} />{/if}
     </button>
-    <button class="close" onclick={() => win.hide()} aria-label="Close to tray"><X size={17} /></button>
+    <button class="close" onclick={() => win.close()} aria-label="Close"><X size={17} /></button>
   </div>
 </div>
 

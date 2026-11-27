@@ -1,4 +1,5 @@
 import { api, type Item } from "./api";
+import { settings } from "./settings.svelte";
 
 const seen = new Set<string>();
 
@@ -7,11 +8,11 @@ export function prewarm(node: HTMLElement, item: Item | null | undefined) {
   let it = item;
   let t: ReturnType<typeof setTimeout> | undefined;
   const enter = () => {
-    if (!it || (it.kind !== "song" && it.kind !== "video") || seen.has(it.id)) return;
+    if (!settings.s.prewarmNext || !it || (it.kind !== "song" && it.kind !== "video") || seen.has(it.id)) return;
     const id = it.id;
     clearTimeout(t);
     t = setTimeout(() => {
-      if (seen.has(id)) return;
+      if (!settings.s.prewarmNext || seen.has(id)) return;
       seen.add(id);
       api.prewarm(id).catch(() => {});
     }, 120);

@@ -1,46 +1,165 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, type Settings } from "$lib/api";
+  import { listen } from "@tauri-apps/api/event";
+  import { api, type DownloadEvt, type Settings } from "$lib/api";
   import { settings } from "$lib/settings.svelte";
   import { ui } from "$lib/ui.svelte";
+  import { clearBrowseCache } from "$lib/nav.svelte";
+  import { clearLyricsCache } from "$lib/components/Lyrics.svelte";
   import Art from "$lib/components/Art.svelte";
+
+  let size = $state<number | null>(null);
+  let confirmRemove = $state(false);
+  let removing = $state(false);
+  let clearing = $state(false);
+  let saving = $state(false);
 
   onMount(() => {
     settings.load();
+    refreshSize();
+    const un = listen<DownloadEvt>("download", ({ payload }) => {
+      if (payload.state === "done" || payload.state === "removed") refreshSize();
+    });
+    return () => { un.then((f) => f()); };
   });
 
-  const toggles: { key: keyof Settings; label: string; desc: string }[] = [
-    { key: "globalHotkeys", label: "System-wide hotkeys", desc: "Ctrl+Alt+Space, Ctrl+Alt+← and → work even when the app is in the background." },
-    { key: "inAppShortcuts", label: "Keyboard shortcuts in the app", desc: "Space, Ctrl+K, Ctrl+L and Shift+← / → while the app is focused." },
+  type Toggle = { key: keyof Settings; label: string; desc: string };
+  const sections: { title: string; toggles: Toggle[] }[] = [
+    { title: "Keyboard", toggles: [
+      { key: "globalHotkeys", label: "System-wide hotkeys", desc: "Ctrl+Alt+Space and Ctrl+Alt+Left / Right work in the background." },
+      { key: "inAppShortcuts", label: "Keyboard shortcuts in the app", desc: "Use Space, Ctrl+K, Ctrl+L and Shift+Left / Right while the app is focused." },
+    ] },
+    { title: "Startup & window", toggles: [
+      { key: "launchAtStartup", label: "Launch at startup", desc: "Open Music in the tray when you sign in to your computer." },
+      { key: "startMinimized", label: "Start minimized to tray", desc: "Keep the window hidden until you open it from the tray." },
+      { key: "closeToTray", label: "Close button hides to tray", desc: "Keep Music running when you close the window. Turn off to quit instead." },
+    ] },
+    { title: "Playback", toggles: [
+      { key: "autoplayRadio", label: "Autoplay similar songs when the queue ends", desc: "Keep listening with songs based on your queue." },
+      { key: "prewarmNext", label: "Get the next song ready in advance", desc: "Prepare the next song and songs you hover over for faster playback." },
+    ] },
+    { title: "Look", toggles: [
+      { key: "accentFromArt", label: "Accent follows album art", desc: "Use colors from the current album cover throughout the app." },
+      { key: "reduceMotion", label: "Reduce motion", desc: "Minimize animations and transitions." },
+      { key: "showGreeting", label: "Show greeting on Home", desc: "Show a greeting above your music on Home." },
+    ] },
   ];
+  const nowToggle: Toggle = {
+    key: "nowEndpoint", label: "Share now playing with desktop widgets",
+    desc: "Let the dockbar widget read playback and lyrics at http://127.0.0.1:47831/now.",
+  };
+
+  async function refreshSize() {
+    try {
+      size = await api.downloadsSize();
+    } catch (e) {
+      ui.notify(String(e));
+    }
+  }
+
+  function formatSize(bytes: number | null) {
+    if (bytes === null) return "Loading...";
+    if (bytes < 1024) return `${bytes} B`;
+    const units = ["KB", "MB", "GB", "TB"];
+    let n = bytes / 1024;
+    let i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    return `${n.toFixed(1)} ${units[i]}`;
+  }
+
+  async function removeAll() {
+    removing = true;
+    try {
+      await api.removeAllDownloads();
+      confirmRemove = false;
+      ui.notify("Downloads removed");
+    } catch (e) {
+      ui.notify(String(e));
+    } finally {
+      await refreshSize();
+      removing = false;
+    }
+  }
+
+  async function clearCache() {
+    clearing = true;
+    try {
+      await api.clearCache();
+      clearBrowseCache();
+      clearLyricsCache();
+      ui.notify("Cache cleared");
+    } catch (e) {
+      ui.notify(String(e));
+    } finally {
+      clearing = false;
+    }
+  }
 
   async function flip(k: keyof Settings) {
+    saving = true;
     try {
       await settings.set(k, !settings.s[k]);
     } catch (e) {
       ui.notify(String(e));
-      settings.load();
+      await settings.load();
+    } finally {
+      saving = false;
     }
   }
 </script>
 
+{#snippet toggleRow(t: Toggle)}
+  <div class="row">
+    <div class="txt">
+      <div class="label" id="lbl-{t.key}">{t.label}</div>
+      <div class="desc" id="desc-{t.key}">{t.desc}</div>
+    </div>
+    <button class="switch" role="switch" aria-checked={settings.s[t.key]} aria-labelledby="lbl-{t.key}" aria-describedby="desc-{t.key}" disabled={saving} onclick={() => flip(t.key)}>
+      <span class="knob"></span>
+    </button>
+  </div>
+{/snippet}
+
 <div class="settings">
   <h1>Settings</h1>
 
+  {#each sections as section (section.title)}
+    <section>
+      <h2>{section.title}</h2>
+      <div class="card">
+        {#each section.toggles as t (t.key)}
+          {@render toggleRow(t)}
+        {/each}
+      </div>
+    </section>
+  {/each}
+
   <section>
-    <h2>Keyboard</h2>
+    <h2>Data & widgets</h2>
     <div class="card">
-      {#each toggles as t (t.key)}
-        <div class="row">
-          <div class="txt">
-            <div class="label" id="lbl-{t.key}">{t.label}</div>
-            <div class="desc">{t.desc}</div>
-          </div>
-          <button class="switch" role="switch" aria-checked={settings.s[t.key]} aria-labelledby="lbl-{t.key}" onclick={() => flip(t.key)}>
-            <span class="knob"></span>
-          </button>
+      <div class="row">
+        <div class="txt">
+          <div class="label">Downloads: {formatSize(size)}</div>
+          <div class="desc">Remove songs saved for offline listening.</div>
         </div>
-      {/each}
+        {#if confirmRemove}
+          <div class="confirm" role="group" aria-label="Remove all downloads?">
+            <span>Remove all?</span>
+            <button class="btn" disabled={removing} onclick={removeAll}>Yes</button>
+            <button class="btn" disabled={removing} onclick={() => (confirmRemove = false)}>Cancel</button>
+          </div>
+        {:else}
+          <button class="btn" onclick={() => (confirmRemove = true)}>Remove all downloads</button>
+        {/if}
+      </div>
+      {@render toggleRow(nowToggle)}
+      <div class="row">
+        <div class="txt">
+          <div class="label">Clear cache</div>
+          <div class="desc">Clear saved browse pages and lyrics.</div>
+        </div>
+        <button class="btn" disabled={clearing} onclick={clearCache}>Clear cache</button>
+      </div>
     </div>
   </section>
 
@@ -106,6 +225,17 @@
   }
   .txt {
     min-width: 0;
+  }
+  .confirm {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    font-size: 13px;
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
   }
   .who {
     display: flex;

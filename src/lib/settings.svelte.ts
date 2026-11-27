@@ -1,7 +1,19 @@
 import { api, type Settings } from "./api";
 
 class SettingsStore {
-  s = $state<Settings>({ globalHotkeys: false, inAppShortcuts: false });
+  s = $state<Settings>({
+    globalHotkeys: false,
+    inAppShortcuts: false,
+    launchAtStartup: false,
+    startMinimized: false,
+    closeToTray: true,
+    autoplayRadio: true,
+    prewarmNext: true,
+    accentFromArt: true,
+    reduceMotion: false,
+    showGreeting: true,
+    nowEndpoint: true,
+  });
 
   async load() {
     try {

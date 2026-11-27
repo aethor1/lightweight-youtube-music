@@ -22,7 +22,8 @@ pub fn spawn(app: AppHandle) {
                 let mut req = [0u8; 1024];
                 let n = conn.read(&mut req).unwrap_or(0);
                 let line = String::from_utf8_lossy(&req[..n]);
-                let (status, body) = if line.starts_with("GET /now ") { ("200 OK", body(&app)) } else { ("404 Not Found", "{}".into()) };
+                let enabled = app.state::<AppState>().settings.lock().now_endpoint;
+                let (status, body) = if enabled && line.starts_with("GET /now ") { ("200 OK", body(&app)) } else { ("404 Not Found", "{}".into()) };
                 let _ = write!(
                     conn,
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
