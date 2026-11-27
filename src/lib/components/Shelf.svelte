@@ -146,10 +146,10 @@
     opacity: 0.3;
     pointer-events: none;
   }
+  /* Flex, not fixed grid columns: wide (video) cards need their own width or they
+     spill over the next card. */
   .grid {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: 176px;
+    display: flex;
     gap: 22px;
     overflow-x: auto;
     overflow-y: hidden;
@@ -162,22 +162,23 @@
     display: none;
   }
   .grid .cell {
+    flex: 0 0 176px;
+    min-width: 0;
     content-visibility: auto;
     contain-intrinsic-size: auto 230px;
     scroll-snap-align: start;
   }
   .grid .cell.wide {
-    width: 290px;
+    flex-basis: 290px;
   }
   .grid.wrap {
-    grid-auto-flow: row;
+    display: grid;
     grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-    grid-auto-columns: unset;
     overflow: visible;
     row-gap: 28px;
   }
-  .grid.wrap .cell.wide {
-    width: auto;
+  .grid.wrap .cell {
+    flex: none;
   }
   .tiles {
     display: grid;
