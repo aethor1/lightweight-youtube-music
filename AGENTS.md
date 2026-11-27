@@ -36,9 +36,11 @@ PowerShell blocks `npm.ps1`, so use `npm.cmd` / `npx.cmd`.
 - **`now.rs`**: `GET http://127.0.0.1:47831/now` (loopback only) returns the current song, position, `at` and lyrics. The owner's **dockbar** taskbar app reads it for its media-panel lyrics (`..\dockbar\src\bar\Lyrics.tsx`, `..\dockbar\src-tauri\src\lyrics.rs`).
 - **Settings** (`models::Settings`, persisted to settings.json): hotkeys, startup/tray, autoplay, prewarm, accent-from-art, reduce motion, greeting, the /now endpoint.
 - **Frontend:**
-  - No sidebar. Top bar (`Titlebar.svelte`): logo, back/forward, Home/Discover/Library tabs, search icon (hidden on Home), avatar menu, window controls.
-  - Search: a bar on Home; a popup elsewhere (`SearchPopup.svelte`, `ui.searchOpen` / `ui.searchQ`); Enter opens the full search page.
-  - Greeting phrases are in `src/lib/greeting.ts`, set in Bricolage Grotesque with time-of-day gradients.
+  - No sidebar. Top bar (`Titlebar.svelte`): avatar/account menu (far left), back/forward, Home/Discover/Library tabs with icons, search icon, window controls (full bar height so everything shares one centre line).
+  - Search: on Home the titlebar icon slides out into a bar (`SearchPopup.svelte` with `bar`, non-modal, fixed in the titlebar; it widens when `ui.pastGreeting`). Elsewhere it's a centred popup. Enter opens the full search page. Text fields never show a focus outline (global rule in `app.css`).
+  - Greeting (`src/lib/greeting.ts`, Home.svelte): short phrase split around the name; typed out with a caret that blinks 3 times then fades. Bricolage Grotesque with the name in Fraunces italic. Gradient follows the song's `--accent` while playing, time-of-day colours otherwise.
+  - Song changes slide in the direction of travel (`player.dir`) in the bar and the queue (flip). The bar art morphs into Now Playing (FLIP). All of it honours `reduceMotion`.
+  - Up next rows show a blank duration when unknown: queues started from Home/Discover shelves have no lengths (radio items do).
 - **WebView2 flags** live in `tauri.conf.json` `additionalBrowserArgs`. They must keep Tauri's default `--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`.
   - `--disable-gpu-rasterization` cut the GPU process from 324 MB to ~143 MB.
   - Test flags without rebuilding by setting `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` before launching the installed exe.

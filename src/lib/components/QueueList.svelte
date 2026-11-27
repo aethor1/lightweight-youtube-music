@@ -39,6 +39,18 @@
   const upNext = $derived(entries.slice(idx + 1));
 
   let scrollHeight = $state(0);
+  // Just enough bottom padding that "Now playing" can reach the top when Up next is short.
+  let pad = $state(40);
+  $effect(() => {
+    void entries.length;
+    void idx;
+    void scrollHeight;
+    tick().then(() => {
+      if (!scroller || !nowEl) return;
+      const top = nowEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      pad = Math.max(40, scroller.clientHeight - (scroller.scrollHeight - pad - top));
+    });
+  });
   let scroller = $state<HTMLDivElement>();
   let nowEl = $state<HTMLElement>();
   let ready = false;
@@ -222,7 +234,7 @@
   </div>
 {/snippet}
 
-<div class="queue" class:dark class:inactive={!player.documentVisible} bind:this={scroller} bind:clientHeight={scrollHeight} style:padding-bottom="{Math.max(40, scrollHeight - 80)}px" onscroll={check} {onwheel}>
+<div class="queue" class:dark class:inactive={!player.documentVisible} bind:this={scroller} bind:clientHeight={scrollHeight} style:padding-bottom="{pad}px" onscroll={check} {onwheel}>
   {#if earlier.length}
     <div class="label">Earlier</div>
     {#each earlier as it, n (it.id + n)}

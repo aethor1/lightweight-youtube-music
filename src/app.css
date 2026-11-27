@@ -164,8 +164,8 @@ html.reduce-motion *::after {
 }
 
 /* No focus box inside text fields: the field's own container shows focus instead. */
-input:focus,
-input:focus-visible,
+input:not([type="range"], [type="checkbox"], [type="radio"]):focus,
+input:not([type="range"], [type="checkbox"], [type="radio"]):focus-visible,
 textarea:focus,
 textarea:focus-visible {
   outline: none !important;

@@ -61,14 +61,16 @@
     }
     let keep = 0;
     while (keep < Math.min(shown.length, text.length) && shown[keep] === text[keep]) keep++;
-    typed = Math.min(untrack(() => typed), keep);
+    // Read `typed` untracked: each keystroke must not re-run this effect.
+    const start = Math.min(untrack(() => typed), keep);
+    typed = start;
     shown = text;
     done = false;
     let t = setTimeout(function step() {
       if (typed >= text.length) return void (done = true);
       typed++;
       t = setTimeout(step, 34 + Math.random() * 30);
-    }, typed ? 0 : 140);
+    }, start ? 0 : 140);
     return () => clearTimeout(t);
   });
   const cut = (s: string, from: number) => s.slice(0, Math.max(0, typed - from));
