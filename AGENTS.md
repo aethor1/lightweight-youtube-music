@@ -73,7 +73,7 @@ Idle on Home: ~0.03% CPU, 0% GPU, ~251 MB.
    - Make sure animated elements are composited (transform/opacity only) so they don't re-raster.
    - Re-measure with the table method above.
 2. **RAM grows to ~350 MB with Now Playing open** (gpu-process 201 MB). Check the art-glow image size and large composited layers; aim for ~250 MB.
-3. **v0.3.0 has not been built or released yet.** Everything since v0.2.0 is committed on `main` but unreleased: no sidebar, search popup, greetings, resource diet, settings, new icon. Build, install, smoke-test, then release v0.3.0.
+3. **v0.3.0 is released.** The README "Resource usage" tables hold the measured stats; update them when you re-measure. Windows may keep showing the old Tauri icon for `music.exe` from its icon cache. The fix is to clear `%LOCALAPPDATA%\Microsoft\Windows\Explorer\iconcache_*.db` and restart Explorer, but ask first, because dockbar replaces the taskbar.
 4. **Untested against a real account:** `create_playlist`, `add_to_playlist`, and the `my_playlists` "editable" heuristic (`catalog.rs`). Never create junk playlists on the owner's account without asking.
 5. **Known small issues:**
    - Seeking past ~65 s in the first ~5 s of a song waits up to ~2 s for the yt-dlp URL.
