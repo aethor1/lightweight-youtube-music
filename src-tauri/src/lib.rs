@@ -3,6 +3,7 @@ mod catalog;
 mod controller;
 mod downloads;
 mod lyrics;
+mod now;
 mod media;
 mod models;
 mod palette;
@@ -414,6 +415,7 @@ pub fn run() {
                 .build(app)?;
 
             app.manage(AppState { yt, ctl, dl, settings: Mutex::new(settings), lyrics: Mutex::new(HashMap::new()), data_dir });
+            now::spawn(handle.clone());
             Ok(())
         })
         .on_window_event(|win, ev| {

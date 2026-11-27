@@ -49,6 +49,8 @@ struct State {
     repeat: Repeat,
     error: Option<String>,
     pos: f64,
+    /// Unix ms when `pos` was last updated by the audio thread.
+    pos_at: i64,
     dur: f64,
 }
 
@@ -161,6 +163,13 @@ impl Controller {
 
     pub fn state(&self) -> Snapshot {
         Self::snapshot(&self.st.lock())
+    }
+
+    /// Current song, position (s), duration (s), playing, and unix ms when `pos` was read.
+    pub fn now(&self) -> Option<(Item, f64, f64, bool, i64)> {
+        let st = self.st.lock();
+        let it = st.index.and_then(|i| st.queue.get(i).cloned())?;
+        Some((it, st.pos, st.dur, st.playing && !st.loading, st.pos_at))
     }
 
     fn current(&self) -> Option<Item> {
@@ -313,6 +322,7 @@ impl Controller {
                     return;
                 }
                 st.pos = pos;
+                st.pos_at = chrono::Utc::now().timestamp_millis();
                 if dur > 0.0 {
                     st.dur = dur;
                 }
