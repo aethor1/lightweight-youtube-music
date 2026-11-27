@@ -12,6 +12,9 @@ class Ui {
   toast = $state<{ id: number; text: string } | null>(null);
   menu = $state<{ x: number; y: number; item: Item } | null>(null);
   playlistDialog = $state<{ items: Item[] } | null>(null);
+  /** Quick-search popup. `searchQ` seeds it (the Home search bar writes here). Enter → full search route. */
+  searchOpen = $state(false);
+  searchQ = $state("");
 
   private tid = 0;
   notify(text: string) {
