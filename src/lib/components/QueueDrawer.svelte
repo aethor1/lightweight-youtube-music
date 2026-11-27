@@ -1,21 +1,20 @@
 <script lang="ts">
   import { X } from "@lucide/svelte";
   import { fade } from "svelte/transition";
-  import { presets, springEase } from "$lib/spring";
+  import { cubicOut } from "svelte/easing";
   import { ui } from "$lib/ui.svelte";
   import QueueList from "./QueueList.svelte";
 
   function slide(_n: Element) {
-    const { ms, ease } = springEase(presets.smooth);
-    return { duration: ms, easing: ease, css: (_t: number, u: number) => `transform: translateX(${u * 105}%)` };
+    return { duration: 260, easing: cubicOut, css: (_t: number, u: number) => `transform: translateX(${u * 105}%)` };
   }
   function slideOut(_n: Element) {
-    return { duration: 220, css: (t: number, u: number) => `transform: translateX(${u * 105}%); opacity: ${t}` };
+    return { duration: 200, easing: cubicOut, css: (t: number, u: number) => `transform: translateX(${u * 105}%); opacity: ${t}` };
   }
 </script>
 
 {#if ui.queue && !ui.nowPlaying}
-  <button class="scrim" transition:fade={{ duration: 200 }} onclick={() => (ui.queue = false)} aria-label="Close queue"></button>
+  <button class="scrim" transition:fade={{ duration: 180 }} onclick={() => (ui.queue = false)} aria-label="Close queue"></button>
   <aside class="drawer" in:slide out:slideOut>
     <header>
       <h3>Queue</h3>
@@ -71,9 +70,15 @@
   header button:hover {
     background: var(--surface-hover);
   }
+  header button:active {
+    background: var(--surface-active);
+  }
+  header button:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  }
   .scroll {
     flex: 1;
-    overflow-y: auto;
+    min-height: 0;
     padding: 0 8px;
   }
 </style>

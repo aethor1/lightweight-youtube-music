@@ -2,6 +2,7 @@
   import type { Item } from "$lib/api";
   import { open, playItem } from "$lib/nav.svelte";
   import { player } from "$lib/player.svelte";
+  import { prewarm } from "$lib/prewarm";
   import { ui } from "$lib/ui.svelte";
   import Art from "./Art.svelte";
   import Glyph from "./Glyph.svelte";
@@ -32,6 +33,7 @@
   class:wide
   role="button"
   tabindex="0"
+  use:prewarm={item}
   onclick={() => open(item, list)}
   onkeydown={(e) => e.key === "Enter" && open(item, list)}
   oncontextmenu={(e) => {
@@ -58,67 +60,63 @@
     width: 100%;
     padding: 10px;
     margin: -10px;
-    border-radius: 18px;
-    transition:
-      background 0.25s,
-      transform var(--spring-smooth-ms) var(--spring-smooth);
+    border-radius: 16px;
+    transition: background 0.15s ease-out;
     outline: none;
   }
-  .card:hover,
-  .card:focus-visible {
+  .card:hover {
     background: var(--surface);
   }
+  .card:focus-visible {
+    background: var(--surface);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent);
+  }
   .card:active {
-    transform: scale(0.97);
-    transition: transform 120ms;
+    background: var(--surface-hover);
   }
   .artwrap {
     position: relative;
     border-radius: 12px;
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
-    transition:
-      transform var(--spring-smooth-ms) var(--spring-smooth),
-      box-shadow 0.35s;
   }
   .artwrap.round {
     border-radius: 50%;
   }
-  .card:hover .artwrap {
-    transform: translateY(-4px);
-    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
-  }
   .play {
     position: absolute;
-    right: 10px;
-    bottom: 10px;
-    width: 44px;
-    height: 44px;
+    right: 8px;
+    bottom: 8px;
+    width: 40px;
+    height: 40px;
     border-radius: 50%;
     display: grid;
     place-items: center;
     background: var(--accent);
     color: #0b0b0e;
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
     opacity: 0;
-    transform: translateY(10px) scale(0.6);
+    transform: translateY(6px);
     transition:
-      opacity 0.2s,
-      transform var(--spring-bouncy-ms) var(--spring-bouncy);
+      opacity 0.15s ease-out,
+      transform 0.15s ease-out;
   }
   .round .play {
     right: 6%;
     bottom: 6%;
   }
   .card:hover .play,
+  .card:focus-within .play,
   .play.show {
     opacity: 1;
     transform: none;
   }
   .play:hover {
-    transform: scale(1.1) !important;
+    filter: brightness(1.1);
   }
   .play:active {
-    transform: scale(0.9) !important;
+    transform: scale(0.94);
+  }
+  .play:focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
   }
   .spin {
     width: 18px;

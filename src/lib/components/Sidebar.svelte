@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { House, Library, LogIn, LogOut, Search, KeyRound } from "@lucide/svelte";
+  import { Compass, House, Library, LogIn, LogOut, Search, KeyRound, Settings } from "@lucide/svelte";
   import { api } from "$lib/api";
   import { nav } from "$lib/nav.svelte";
   import { ui } from "$lib/ui.svelte";
@@ -10,6 +10,7 @@
 
   const items = [
     { name: "home", label: "Home", icon: House },
+    { name: "discover", label: "Discover", icon: Compass },
     { name: "search", label: "Search", icon: Search },
     { name: "library", label: "Library", icon: Library },
   ] as const;
@@ -40,6 +41,11 @@
 
   <div class="spacer"></div>
 
+  <button class="item set" class:on={nav.route.name === "settings"} onclick={() => nav.go({ name: "settings" })}>
+    <Settings size={19} strokeWidth={nav.route.name === "settings" ? 2.4 : 2} />
+    <span>Settings</span>
+  </button>
+
   <div class="account">
     {#if ui.loggedIn}
       <button class="me" onclick={() => (menuOpen = !menuOpen)}>
@@ -61,7 +67,7 @@
       {/if}
     {:else}
       <div in:rise|global>
-        <button class="signin press" onclick={() => api.login().catch((e) => ui.notify(String(e)))}>
+        <button class="signin" onclick={() => api.login().catch((e) => ui.notify(String(e)))}>
           <LogIn size={16} /> Sign in
         </button>
         <button class="alt" onclick={onPasteCookie}><KeyRound size={13} /> Use cookie instead</button>
@@ -104,9 +110,8 @@
     border-radius: 9px;
     display: grid;
     place-items: center;
-    background: linear-gradient(140deg, var(--accent), color-mix(in srgb, var(--accent) 50%, #000));
-    color: #fff;
-    box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 40%, transparent);
+    background: var(--accent);
+    color: #0b0b0e;
   }
   nav {
     position: relative;
@@ -121,8 +126,8 @@
     border-radius: 10px;
     background: var(--surface-active);
     transition:
-      transform var(--spring-smooth-ms) var(--spring-smooth),
-      opacity 0.2s;
+      transform 0.2s ease-out,
+      opacity 0.15s ease-out;
   }
   .indicator.hidden {
     opacity: 0;
@@ -140,13 +145,28 @@
     font-size: 14.5px;
     font-weight: 560;
     color: var(--text-2);
-    transition: color 0.2s;
+    transition:
+      color 0.15s ease-out,
+      background 0.15s ease-out;
   }
   .item:hover {
     color: var(--text);
   }
+  .item:active {
+    background: var(--surface);
+  }
+  .item:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
   .item.on {
     color: var(--text);
+  }
+  .item.set {
+    margin: 0 0 8px;
+  }
+  .item.set.on {
+    background: var(--surface-active);
   }
   .spacer {
     flex: 1;
@@ -166,6 +186,16 @@
   }
   .me:hover {
     background: var(--surface);
+  }
+  .me:active {
+    background: var(--surface-hover);
+  }
+  .me:focus-visible,
+  .menu button:focus-visible,
+  .signin:focus-visible,
+  .alt:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   .avatar {
     width: 34px;
@@ -206,6 +236,15 @@
   .menu button:hover {
     background: var(--surface-hover);
   }
+  .menu button:active {
+    background: var(--surface-active);
+  }
+  .signin:hover {
+    filter: brightness(0.92);
+  }
+  .signin:active {
+    filter: brightness(0.82);
+  }
   .signin {
     display: flex;
     align-items: center;
@@ -220,6 +259,7 @@
     font-size: 14px;
   }
   .alt {
+    min-height: 36px;
     display: flex;
     align-items: center;
     justify-content: center;

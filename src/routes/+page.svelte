@@ -8,6 +8,7 @@
   import { player } from "$lib/player.svelte";
   import { installCssSprings, rise, sink } from "$lib/spring";
   import { ui } from "$lib/ui.svelte";
+  import { settings } from "$lib/settings.svelte";
   import Titlebar from "$lib/components/Titlebar.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
   import PlayerBar from "$lib/components/PlayerBar.svelte";
@@ -41,6 +42,7 @@
 
   onMount(() => {
     installCssSprings();
+    settings.load();
     ready = true;
     player.init();
     // A saved cookie may exist; account() returns null if not logged in.
@@ -95,12 +97,17 @@
   }
   function keys(e: KeyboardEvent) {
     if (typing(e)) return;
+    if (e.key === "Escape") {
+      // An open context menu / dialog handles its own Escape.
+      if (ui.menu || ui.playlistDialog) return;
+      if (ui.nowPlaying) ui.nowPlaying = false;
+      else if (ui.queue) ui.queue = false;
+      return;
+    }
+    if (!settings.s.inAppShortcuts) return;
     if (e.code === "Space") {
       e.preventDefault();
       player.toggle();
-    } else if (e.key === "Escape") {
-      if (ui.nowPlaying) ui.nowPlaying = false;
-      else if (ui.queue) ui.queue = false;
     } else if (e.key === "ArrowRight" && e.shiftKey) player.seek(player.pos + 10);
     else if (e.key === "ArrowLeft" && e.shiftKey) player.seek(player.pos - 10);
     else if (e.key === "ArrowRight" && e.ctrlKey) player.next();
@@ -133,7 +140,7 @@
     <main bind:this={main}>
       <div class="stack">
         {#key nav.serial}
-          <div class="page" in:rise={{ x: nav.dir * 24, y: 0, preset: "smooth" }} out:sink={{ duration: 120, y: 0 }}>
+          <div class="page" in:rise={{ x: nav.dir * 24, y: 0, preset: "snappy" }} out:sink={{ duration: 90, y: 0 }}>
             {#if nav.route.name === "home"}
               <Home />
             {:else if nav.route.name === "discover"}
@@ -191,6 +198,8 @@
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-gutter: stable;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 48px);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 48px);
   }
   .stack {
     display: grid;

@@ -61,6 +61,29 @@ export async function cachedBrowse(id: string, force = false): Promise<Page> {
   pages.set(id, p);
   return p;
 }
+export function clearBrowseCache() {
+  pages.clear();
+}
+
+/** All tracks of an album/playlist page (follows continuations). */
+export async function loadTracks(it: { id: string }): Promise<Item[]> {
+  const p = await cachedBrowse(it.id);
+  const shelf = p.shelves.find((s) => s.layout === "list");
+  if (!shelf) return [];
+  let items = [...shelf.items];
+  let tok = shelf.continuation;
+  for (let n = 0; tok && n < 12; n++) {
+    try {
+      const m = await api.more(tok);
+      const got = m.shelves.flatMap((s) => s.items);
+      items = [...items, ...got];
+      tok = got.length ? (m.shelves.find((s) => s.continuation)?.continuation ?? null) : null;
+    } catch {
+      break;
+    }
+  }
+  return items.filter((x) => x.kind === "song" || x.kind === "video");
+}
 
 /** Default "click" behaviour for any item. */
 export function open(it: Item, list?: Item[]) {

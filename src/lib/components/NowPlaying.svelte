@@ -1,11 +1,10 @@
 <script lang="ts">
   import { ChevronDown, ListMusic, MicVocal } from "@lucide/svelte";
   import { fade } from "svelte/transition";
-  import { cubicInOut } from "svelte/easing";
+  import { cubicOut } from "svelte/easing";
   import { img } from "$lib/api";
   import { nav } from "$lib/nav.svelte";
   import { player } from "$lib/player.svelte";
-  import { presets, rise, springEase } from "$lib/spring";
   import { ui } from "$lib/ui.svelte";
   import Artists from "./Artists.svelte";
   import Controls from "./Controls.svelte";
@@ -14,6 +13,11 @@
   import QueueList from "./QueueList.svelte";
   import Scrubber from "./Scrubber.svelte";
   import Volume from "./Volume.svelte";
+
+  // Short ease-out fade + nudge; keeps every open/close beat under ~280ms.
+  function enter(_n: Element, { y = 10, delay = 0, duration = 220 }: { y?: number; delay?: number; duration?: number } = {}) {
+    return { delay, duration, easing: cubicOut, css: (t: number, u: number) => `opacity: ${t}; transform: translateY(${u * y}px)` };
+  }
 
   // Shared-element morph: the artwork flies between the player bar thumbnail
   // and its big position here (FLIP), on a spring going in.
@@ -26,10 +30,9 @@
   function artIn(node: HTMLElement) {
     const d = delta(node);
     if (!d) return { duration: 0 };
-    const { ms, ease } = springEase(presets.smooth);
     return {
-      duration: ms,
-      easing: ease,
+      duration: 280,
+      easing: cubicOut,
       css: (_t: number, u: number) =>
         `transform-origin: 0 0; transform: translate(${d.dx * u}px, ${d.dy * u}px) scale(${1 - (1 - d.s) * u}); border-radius: ${14 + u * 20}px`,
     };
@@ -38,8 +41,8 @@
     const d = delta(node);
     if (!d) return { duration: 0 };
     return {
-      duration: 380,
-      easing: cubicInOut,
+      duration: 220,
+      easing: cubicOut,
       css: (_t: number, u: number) =>
         `transform-origin: 0 0; transform: translate(${d.dx * u}px, ${d.dy * u}px) scale(${1 - (1 - d.s) * u})`,
     };
@@ -57,14 +60,14 @@
 </script>
 
 {#if ui.nowPlaying}
-  <div class="np" in:fade={{ duration: 260 }} out:fade={{ duration: 300, delay: 80 }}>
+  <div class="np" in:fade={{ duration: 220 }} out:fade={{ duration: 200 }}>
     <FluidBackground art={img(cur?.thumb, 240)} />
 
     <div class="top" data-tauri-drag-region>
-      <button class="close press" onclick={() => (ui.nowPlaying = false)} aria-label="Close" in:rise|global={{ y: -10, delay: 120 }}>
+      <button class="close press" onclick={() => (ui.nowPlaying = false)} aria-label="Close" in:enter|global={{ y: -8, delay: 20 }}>
         <ChevronDown size={22} />
       </button>
-      <div class="tabs" in:rise|global={{ y: -10, delay: 160 }}>
+      <div class="tabs" in:enter|global={{ y: -8, delay: 40 }}>
         <div class="pill" style:transform="translateX({tab === 'lyrics' ? 0 : 100}%)"></div>
         <button class:on={tab === "lyrics"} onclick={() => (ui.npTab = "lyrics")}><MicVocal size={15} /> Lyrics</button>
         <button class:on={tab === "queue"} onclick={() => (ui.npTab = "queue")}><ListMusic size={15} /> Up next</button>
@@ -81,33 +84,33 @@
                 class:paused={!player.snap.playing}
                 src={img(cur?.thumb, 900)}
                 alt=""
-                in:fade={{ duration: 500 }}
+                in:fade={{ duration: 250 }}
               />
             {/key}
           </div>
         </div>
-        <div class="meta" in:rise|global={{ delay: 140 }}>
+        <div class="meta" in:enter|global={{ delay: 40 }}>
           {#key cur?.id}
-            <div class="title" in:rise|global={{ y: 8, preset: "snappy" }}>{cur?.title ?? "Not playing"}</div>
+            <div class="title" in:enter|global={{ y: 6, duration: 180 }}>{cur?.title ?? "Not playing"}</div>
           {/key}
           <div class="sub">
             {#if cur}<Artists artists={cur.artists} fallback={cur.subtitle} />{/if}
-            {#if cur?.album}
+            {#if cur?.album?.name}
               <span class="dot">·</span>
               <button class="link" onclick={goAlbum}>{cur.album.name}</button>
             {/if}
           </div>
         </div>
-        <div class="scrub" in:rise|global={{ delay: 180 }}><Scrubber big /></div>
-        <div in:rise|global={{ delay: 220 }}><Controls big /></div>
-        <div class="vol" in:rise|global={{ delay: 260 }}><Volume width={150} /></div>
+        <div class="scrub" in:enter|global={{ delay: 50 }}><Scrubber big /></div>
+        <div in:enter|global={{ delay: 60 }}><Controls big /></div>
+        <div class="vol" in:enter|global={{ delay: 60 }}><Volume width={150} /></div>
       </div>
 
-      <div class="right" in:rise|global={{ delay: 200, y: 24, blur: 8 }}>
-        {#if tab === "lyrics"}
-          <Lyrics item={cur} />
-        {:else}
-          <div class="qscroll"><QueueList dark /></div>
+      <div class="right" in:enter|global={{ delay: 40, y: 16 }}>
+        <!-- Kept mounted (just hidden) so switching back doesn't refetch or remount. -->
+        <div class="pane" class:hide={tab !== "lyrics"}><Lyrics item={cur} visible={tab === "lyrics"} /></div>
+        {#if tab !== "lyrics"}
+          <div class="pane"><QueueList dark /></div>
         {/if}
       </div>
     </div>
@@ -161,7 +164,7 @@
     width: calc(50% - 4px);
     border-radius: 99px;
     background: rgba(255, 255, 255, 0.16);
-    transition: transform var(--spring-snappy-ms) var(--spring-snappy);
+    transition: transform 200ms cubic-bezier(.2,.8,.2,1);
   }
   .tabs button {
     position: relative;
@@ -173,7 +176,19 @@
     font-size: 13px;
     font-weight: 600;
     color: var(--text-2);
-    transition: color 0.2s;
+    transition:
+      color 0.15s,
+      background 0.15s;
+  }
+  .tabs button:hover {
+    color: var(--text);
+  }
+  .tabs button:focus-visible,
+  .close:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  }
+  .close:active {
+    background: rgba(255, 255, 255, 0.24);
   }
   .tabs button.on {
     color: var(--text);
@@ -184,7 +199,7 @@
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: minmax(320px, 0.9fr) 1.1fr;
+    grid-template-columns: minmax(300px, 0.9fr) minmax(0, 1.1fr);
     gap: 5vw;
     padding: 2vh 6vw 4vh;
   }
@@ -193,15 +208,18 @@
     flex-direction: column;
     justify-content: center;
     min-width: 0;
+    min-height: 0;
     max-width: 460px;
     justify-self: end;
     width: 100%;
   }
   .art-slot {
     width: 100%;
-    max-width: min(46vh, 460px);
+    /* Height follows the window so the controls below never get pushed into the column's edge. */
+    width: min(100%, 460px, max(140px, calc(100vh - 400px)));
     aspect-ratio: 1;
-    margin: 0 auto 4vh 0;
+    flex-shrink: 0;
+    margin: 0 auto 3vh 0;
   }
   .art-fly {
     width: 100%;
@@ -216,7 +234,7 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-    transition: transform var(--spring-bouncy-ms) var(--spring-bouncy);
+    transition: transform 300ms cubic-bezier(.2,.8,.2,1);
   }
   .art.paused {
     transform: scale(0.9);
@@ -234,6 +252,7 @@
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+    overflow-wrap: anywhere;
   }
   .sub {
     margin-top: 6px;
@@ -260,13 +279,16 @@
   }
   .right {
     min-height: 0;
+    min-width: 0;
     position: relative;
   }
-  .qscroll {
-    height: 100%;
-    overflow-y: auto;
-    padding-right: 8px;
-    mask-image: linear-gradient(to bottom, transparent 0, #000 4%, #000 90%, transparent);
+  .pane {
+    position: absolute;
+    inset: 0;
+    min-width: 0;
+  }
+  .pane.hide {
+    display: none;
   }
   @media (max-width: 1000px) {
     .body {

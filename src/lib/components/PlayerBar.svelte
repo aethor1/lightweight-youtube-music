@@ -56,7 +56,10 @@
 
 <style>
   .bar {
-    position: relative;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
     z-index: 60;
     height: var(--playerbar);
     display: grid;
@@ -80,7 +83,7 @@
     flex-shrink: 0;
     border-radius: 8px;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
-    transition: transform var(--spring-bouncy-ms) var(--spring-bouncy);
+    transition: transform 200ms cubic-bezier(.2,.8,.2,1);
   }
   .art.hidden {
     opacity: 0;
@@ -132,7 +135,7 @@
     transition:
       color 0.2s,
       background 0.2s,
-      transform var(--spring-bouncy-ms) var(--spring-bouncy);
+      transform 200ms cubic-bezier(.2,.8,.2,1);
   }
   .icon:hover {
     color: var(--text);

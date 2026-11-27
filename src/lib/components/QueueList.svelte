@@ -1,26 +1,236 @@
 <script lang="ts">
-  import { flip } from "svelte/animate";
-  import { X } from "@lucide/svelte";
-  import { api, artistNames, fmtTime } from "$lib/api";
+  import { Disc3, ListPlus, LoaderCircle, MoreHorizontal, Trash2, User, X } from "@lucide/svelte";
+  import { tick } from "svelte";
+  import { fade } from "svelte/transition";
+  import { api, artistNames, fmtTime, type Item } from "$lib/api";
+  import { cachedBrowse, nav, open } from "$lib/nav.svelte";
   import { player } from "$lib/player.svelte";
-  import { springEase, presets } from "$lib/spring";
+  import { ui } from "$lib/ui.svelte";
   import Art from "./Art.svelte";
   import Eq from "./Eq.svelte";
 
   let { dark = false }: { dark?: boolean } = $props();
 
+  const MAX_UPCOMING = 100;
+  const MORE_EVERY_MS = 4000;
+  const EARLIER_CAP = 50;
+
+  interface Entry {
+    it: Item;
+    i: number;
+    key: string;
+  }
+
   const q = $derived(player.snap.queue);
   const idx = $derived(player.snap.index ?? -1);
-  const upNext = $derived(q.map((it, i) => ({ it, i, key: it.id + ":" + i })).slice(idx + 1));
-  const fl = springEase(presets.smooth);
+
+  // Stable keys (id + occurrence) so advancing the queue doesn't remount every row.
+  const entries = $derived.by<Entry[]>(() => {
+    const seen = new Map<string, number>();
+    return q.map((it, i) => {
+      const n = seen.get(it.id) ?? 0;
+      seen.set(it.id, n + 1);
+      return { it, i, key: it.id + ":" + n };
+    });
+  });
+  const played = $derived(idx > 0 ? entries.slice(0, idx) : []);
+  const upNext = $derived(entries.slice(idx + 1));
+
+  let scroller = $state<HTMLDivElement>();
+  let nowEl = $state<HTMLElement>();
+  let ready = false;
+
+  // ---- initial position: current song near the top, instantly ----
+  $effect(() => {
+    if (!scroller || ready) return;
+    tick().then(() => {
+      if (!scroller) return;
+      scroller.scrollTop = nowEl ? Math.max(0, nowEl.offsetTop - 12) : 0;
+      requestAnimationFrame(() => requestAnimationFrame(() => (ready = true)));
+    });
+  });
+
+  // ---- b. load more at the bottom ----
+  let loadingMore = $state(false);
+  let lastMore = 0;
+  async function loadMore() {
+    const now = Date.now();
+    if (loadingMore || now - lastMore < MORE_EVERY_MS || upNext.length >= MAX_UPCOMING || !player.current) return;
+    lastMore = now;
+    loadingMore = true;
+    try {
+      await api.queueMore();
+    } catch {
+      /* radio may be unavailable; try again later */
+    }
+    // Keep the row visible briefly so a fast no-op doesn't flicker.
+    setTimeout(() => (loadingMore = false), 600);
+  }
+
+  // ---- c. earlier (listening history), only when scrolled to the very top ----
+  let earlier = $state<Item[]>([]);
+  let earlierState = $state<"idle" | "loading" | "done">("idle");
+  async function loadEarlier() {
+    if (earlierState !== "idle" || !ui.loggedIn || !scroller) return;
+    earlierState = "loading";
+    try {
+      const page = await cachedBrowse("FEmusic_history");
+      const seen = new Set<string>();
+      const items = page.shelves
+        .flatMap((s) => s.items)
+        .filter((x) => (x.kind === "song" || x.kind === "video") && !seen.has(x.id) && seen.add(x.id))
+        .slice(0, EARLIER_CAP);
+      const before = scroller.scrollHeight;
+      earlier = items;
+      await tick();
+      // Prepended content: keep what the user was looking at in place.
+      if (scroller) scroller.scrollTop += scroller.scrollHeight - before;
+    } catch {
+      /* ignore; the section just stays empty */
+    }
+    earlierState = "done";
+  }
+
+  function check() {
+    if (!scroller || !ready) return;
+    if (scroller.scrollTop < 40) loadEarlier();
+    if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 240) loadMore();
+  }
+  function onwheel(e: WheelEvent) {
+    // At an edge there is no scroll event, so look at the wheel itself.
+    if (!scroller || !ready) return;
+    if (e.deltaY < 0 && scroller.scrollTop <= 0) loadEarlier();
+    if (e.deltaY > 0 && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 240) loadMore();
+  }
+
+  // ---- d. per-row options ----
+  let menu = $state<{ x: number; y: number; it: Item; i: number | null } | null>(null);
+  let menuEl = $state<HTMLDivElement>();
+  let menuPos = $state({ x: 0, y: 0 });
+  const artistId = $derived(menu?.it.artists.find((a) => a.id)?.id ?? null);
+  const albumId = $derived(menu?.it.album?.id ?? null);
+
+  function openMenu(e: MouseEvent, it: Item, i: number | null) {
+    e.preventDefault();
+    e.stopPropagation();
+    const btn = (e.currentTarget as HTMLElement).tagName === "BUTTON" ? (e.currentTarget as HTMLElement).getBoundingClientRect() : null;
+    menu = { x: btn ? btn.right : e.clientX, y: btn ? btn.bottom + 4 : e.clientY, it, i };
+    menuPos = { x: menu.x, y: menu.y };
+    tick().then(() => {
+      if (!menuEl || !menu) return;
+      const r = menuEl.getBoundingClientRect();
+      menuPos = {
+        x: Math.max(8, Math.min(btn ? menu.x - r.width : menu.x, innerWidth - r.width - 8)),
+        y: Math.max(8, Math.min(menu.y, innerHeight - r.height - 8)),
+      };
+    });
+  }
+  function leave() {
+    ui.nowPlaying = false;
+    ui.queue = false;
+  }
+  function act(f: () => void) {
+    f();
+    menu = null;
+  }
+
+  // Menus live on <body>: the drawer's backdrop-filter would otherwise trap position:fixed.
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return { destroy: () => node.remove() };
+  }
+
+  function rowKey(e: KeyboardEvent, f: () => void) {
+    if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      f();
+    }
+  }
+
+  function savePlaylist() {
+    // Current song onward; played history isn't part of "this queue".
+    const from = q.slice(Math.max(0, player.snap.index ?? 0));
+    if (from.length) ui.playlistDialog = { items: $state.snapshot(from) as Item[] };
+  }
 
   let dragFrom = $state<number | null>(null);
   let dragOver = $state<number | null>(null);
 </script>
 
-<div class="queue" class:dark>
+<svelte:window
+  onkeydowncapture={(e) => {
+    // Close only the row menu; don't let Escape also close the drawer / Now Playing.
+    if (e.key === "Escape" && menu) {
+      e.stopPropagation();
+      menu = null;
+    }
+  }}
+/>
+
+{#snippet qrow(en: Entry, dim: boolean)}
+  <div
+    class="row"
+    class:dim
+    class:over={dragOver === en.i}
+    draggable="true"
+    role="button"
+    tabindex="0"
+    ondragstart={() => (dragFrom = en.i)}
+    ondragover={(e) => (e.preventDefault(), (dragOver = en.i))}
+    ondragleave={() => dragOver === en.i && (dragOver = null)}
+    ondrop={() => {
+      if (dragFrom != null && dragFrom !== en.i) api.move(dragFrom, en.i);
+      dragFrom = dragOver = null;
+    }}
+    ondragend={() => (dragFrom = dragOver = null)}
+    onclick={() => api.jump(en.i)}
+    onkeydown={(e) => rowKey(e, () => api.jump(en.i))}
+    oncontextmenu={(e) => openMenu(e, en.it, en.i)}
+  >
+    <div class="th"><Art src={en.it.thumb} size={96} radius={6} /></div>
+    <div class="m">
+      <div class="t ellipsis">{en.it.title}</div>
+      <div class="s ellipsis">{artistNames(en.it) || en.it.subtitle}</div>
+    </div>
+    <span class="d">{fmtTime(en.it.duration)}</span>
+    <button class="x" onclick={(e) => openMenu(e, en.it, en.i)} aria-label="Options"><MoreHorizontal size={16} /></button>
+  </div>
+{/snippet}
+
+<div class="queue" class:dark bind:this={scroller} onscroll={check} {onwheel}>
+  {#if earlier.length}
+    <div class="label">Earlier</div>
+    {#each earlier as it, n (it.id + n)}
+      <div
+        class="row dim"
+        role="button"
+        tabindex="0"
+        onclick={() => open(it, earlier)}
+        onkeydown={(e) => rowKey(e, () => open(it, earlier))}
+        oncontextmenu={(e) => openMenu(e, it, null)}
+      >
+        <div class="th"><Art src={it.thumb} size={96} radius={6} /></div>
+        <div class="m">
+          <div class="t ellipsis">{it.title}</div>
+          <div class="s ellipsis">{artistNames(it) || it.subtitle}</div>
+        </div>
+        <span class="d">{fmtTime(it.duration)}</span>
+        <button class="x" onclick={(e) => openMenu(e, it, null)} aria-label="Options"><MoreHorizontal size={16} /></button>
+      </div>
+    {/each}
+  {:else if earlierState === "loading"}
+    <div class="more"><LoaderCircle size={14} class="spin" /> Loading history</div>
+  {/if}
+
+  {#if played.length}
+    <div class="label">Played</div>
+    {#each played as en (en.key)}
+      {@render qrow(en, true)}
+    {/each}
+  {/if}
+
   {#if player.current}
-    <div class="label">Now playing</div>
+    <div class="label first" bind:this={nowEl}>Now playing</div>
     <div class="row now">
       <div class="th"><Art src={player.current.thumb} size={96} radius={6} /></div>
       <div class="m">
@@ -30,73 +240,123 @@
       <Eq playing={player.snap.playing} />
     </div>
   {/if}
-  <div class="label">Up next {#if player.snap.shuffle}<span class="pill">Shuffled</span>{/if}</div>
+
+  <div class="label">
+    <span>Up next</span>
+    {#if player.snap.shuffle}<span class="pill">Shuffled</span>{/if}
+    <button class="save" onclick={savePlaylist} disabled={!q.length}><ListPlus size={14} /> Save as playlist</button>
+  </div>
   {#if !upNext.length}
     <div class="empty">Nothing queued. Autoplay will pick similar songs.</div>
   {/if}
-  <div class="list">
-    {#each upNext as { it, i, key } (key)}
-      <div
-        class="row"
-        class:over={dragOver === i}
-        animate:flip={{ duration: fl.ms, easing: fl.ease }}
-        draggable="true"
-        role="listitem"
-        ondragstart={() => (dragFrom = i)}
-        ondragover={(e) => (e.preventDefault(), (dragOver = i))}
-        ondragleave={() => dragOver === i && (dragOver = null)}
-        ondrop={() => {
-          if (dragFrom != null && dragFrom !== i) api.move(dragFrom, i);
-          dragFrom = dragOver = null;
-        }}
-        ondragend={() => (dragFrom = dragOver = null)}
-        ondblclick={() => api.jump(i)}
-      >
-        <div class="th"><Art src={it.thumb} size={96} radius={6} /></div>
-        <div class="m">
-          <div class="t ellipsis">{it.title}</div>
-          <div class="s ellipsis">{artistNames(it) || it.subtitle}</div>
-        </div>
-        <span class="d">{fmtTime(it.duration)}</span>
-        <button class="x" onclick={() => api.remove(i)} aria-label="Remove"><X size={15} /></button>
-      </div>
-    {/each}
-  </div>
+  {#each upNext as en (en.key)}
+    {@render qrow(en, false)}
+  {/each}
+  {#if loadingMore}
+    <div class="more" transition:fade={{ duration: 120 }}><LoaderCircle size={14} class="spin" /> Loading more</div>
+  {/if}
 </div>
+
+{#if menu}
+  <div use:portal>
+    <button class="catch" onclick={() => (menu = null)} oncontextmenu={(e) => (e.preventDefault(), (menu = null))} aria-label="Close menu"></button>
+    <div class="menu" bind:this={menuEl} style:left="{menuPos.x}px" style:top="{menuPos.y}px" transition:fade={{ duration: 100 }}>
+      {#if artistId}
+        <button onclick={() => act(() => (leave(), nav.go({ name: "browse", id: artistId })))}><User size={15} /> Go to artist</button>
+      {/if}
+      {#if albumId}
+        <button onclick={() => act(() => (leave(), nav.go({ name: "browse", id: albumId })))}><Disc3 size={15} /> Go to album</button>
+      {/if}
+      <button onclick={() => act(() => (ui.playlistDialog = { items: [$state.snapshot(menu!.it) as Item] }))}><ListPlus size={15} /> Add to playlist…</button>
+      {#if menu.i != null}
+        <button onclick={() => act(() => api.remove(menu!.i!))}><Trash2 size={15} /> Remove from queue</button>
+      {/if}
+    </div>
+  </div>
+{/if}
 
 <style>
   .queue {
+    height: 100%;
+    overflow-y: auto;
+    overflow-anchor: none;
     padding: 4px 4px 40px;
+    overscroll-behavior: contain;
   }
   .label {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--text-3);
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--text-2);
     margin: 18px 10px 8px;
+  }
+  .label.first {
+    margin-top: 10px;
   }
   .pill {
     padding: 2px 7px;
     border-radius: 99px;
+    font-size: 12px;
     background: color-mix(in srgb, var(--accent) 25%, transparent);
     color: var(--accent);
-    letter-spacing: 0.02em;
+  }
+  .save {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 99px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-2);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    transition:
+      background 0.15s,
+      color 0.15s;
+  }
+  .save:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+  .save:active:not(:disabled) {
+    background: var(--surface-active);
+  }
+  .save:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   .row {
     display: grid;
-    grid-template-columns: 42px 1fr auto auto;
+    grid-template-columns: 42px minmax(0, 1fr) auto auto;
     gap: 12px;
     align-items: center;
     padding: 7px 10px;
     border-radius: 10px;
-    transition: background 0.15s;
+    cursor: pointer;
+    transition:
+      background 0.15s,
+      opacity 0.15s;
+  }
+  .row.dim {
+    opacity: 0.55;
   }
   .row:hover {
     background: var(--surface-hover);
+  }
+  .row.dim:hover,
+  .row.dim:focus-visible {
+    opacity: 0.9;
+  }
+  .row:active {
+    background: var(--surface-active);
+  }
+  .row:focus-visible,
+  button:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+    outline-offset: -2px;
   }
   .row.over {
     box-shadow: inset 0 2px 0 var(--accent);
@@ -105,8 +365,9 @@
     background: rgba(255, 255, 255, 0.1);
   }
   .now {
-    grid-template-columns: 42px 1fr auto;
+    grid-template-columns: 42px minmax(0, 1fr) auto;
     background: rgba(255, 255, 255, 0.06);
+    cursor: default;
   }
   .th {
     width: 42px;
@@ -129,25 +390,86 @@
     font-variant-numeric: tabular-nums;
   }
   .x {
-    width: 26px;
-    height: 26px;
+    width: 28px;
+    height: 28px;
     border-radius: 50%;
     display: grid;
     place-items: center;
     color: var(--text-3);
     opacity: 0;
-    transition: opacity 0.15s;
+    transition:
+      opacity 0.15s,
+      background 0.15s,
+      color 0.15s;
   }
-  .row:hover .x {
+  .row:hover .x,
+  .row:focus-within .x,
+  .x:focus-visible {
     opacity: 1;
   }
   .x:hover {
     color: var(--text);
     background: var(--surface-active);
   }
+  .x:active {
+    background: rgba(255, 255, 255, 0.18);
+  }
   .empty {
     padding: 8px 10px;
     font-size: 13px;
     color: var(--text-3);
+  }
+  .more {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 14px 10px;
+    font-size: 12.5px;
+    color: var(--text-3);
+  }
+  .more :global(.spin) {
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  .catch {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    cursor: default;
+  }
+  .menu {
+    position: fixed;
+    z-index: 91;
+    min-width: 200px;
+    padding: 6px;
+    border-radius: 14px;
+    background: rgba(30, 30, 36, 0.94);
+    backdrop-filter: blur(30px) saturate(1.6);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  }
+  .menu button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 13.5px;
+    text-align: left;
+    transition: background 0.12s;
+  }
+  .menu button:hover,
+  .menu button:focus-visible {
+    background: var(--surface-active);
+    outline: none;
+  }
+  .menu button:active {
+    background: var(--surface-hover);
   }
 </style>

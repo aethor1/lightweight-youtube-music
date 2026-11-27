@@ -1,13 +1,13 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { Search, X } from "@lucide/svelte";
   import { api, type Page } from "$lib/api";
   import { nav } from "$lib/nav.svelte";
-  import { rise } from "$lib/spring";
   import Shelf from "$lib/components/Shelf.svelte";
   import Skeleton from "./Skeleton.svelte";
 
   let { q: initial = "" }: { q?: string } = $props();
-  let q = $state(initial);
+  let q = $state(untrack(() => initial));
   let page = $state<Page | null>(null);
   let loading = $state(false);
   let err = $state("");
@@ -53,7 +53,7 @@
 </script>
 
 <div class="search">
-  <div class="field" in:rise|global={{ y: 14 }}>
+  <div class="field">
     <Search size={20} />
     <input
       bind:this={input}
@@ -81,16 +81,16 @@
             {#if top}<Shelf shelf={top} />{/if}
             {#if songs && !top}<Shelf shelf={songs} wrap />{/if}
           </div>
-          {#if songs && top}<Shelf shelf={songs} delay={60} wrap />{/if}
+          {#if songs && top}<Shelf shelf={songs} wrap />{/if}
         {/if}
-        {#each rest as s, i (s.title)}
-          <Shelf shelf={s} delay={100 + i * 50} />
+        {#each rest as s, i (s.title + i)}
+          <Shelf shelf={s} />
         {/each}
         {#if !page.shelves.length}<p class="msg">No results for "{q}"</p>{/if}
       </div>
     {/key}
   {:else}
-    <p class="msg hint" in:rise|global={{ delay: 80 }}>Search YouTube Music's whole catalog.</p>
+    <p class="msg hint">Search YouTube Music's whole catalog.</p>
   {/if}
 </div>
 

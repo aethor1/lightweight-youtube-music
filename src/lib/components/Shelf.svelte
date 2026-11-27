@@ -1,8 +1,7 @@
 <script lang="ts">
   import { ChevronLeft, ChevronRight } from "@lucide/svelte";
   import type { Shelf } from "$lib/api";
-  import { open, playItem } from "$lib/nav.svelte";
-  import { rise } from "$lib/spring";
+  import { nav, open, playItem } from "$lib/nav.svelte";
   import { ui } from "$lib/ui.svelte";
   import Art from "./Art.svelte";
   import Card from "./Card.svelte";
@@ -14,13 +13,14 @@
     wrap = false,
     numbered = false,
     limit = 0,
-    delay = 0,
-  }: { shelf: Shelf; wrap?: boolean; numbered?: boolean; limit?: number; delay?: number } = $props();
+  }: { shelf: Shelf; wrap?: boolean; numbered?: boolean; limit?: number } = $props();
 
   let scroller = $state<HTMLDivElement>();
   let atStart = $state(true);
   let atEnd = $state(false);
   const items = $derived(limit ? shelf.items.slice(0, limit) : shelf.items);
+  const cats = $derived(shelf.items.length > 0 && shelf.items.every((i) => i.kind === "category"));
+  const hex = (c: string) => (/^#[0-9a-f]{6}$/i.test(c) ? c : null);
   const tracks = $derived(shelf.items.filter((i) => i.kind === "song" || i.kind === "video"));
 
   function onScroll() {
@@ -37,20 +37,30 @@
   });
 </script>
 
-<section class="shelf" in:rise|global={{ delay, y: 18 }}>
+<section class="shelf">
   {#if shelf.title}
     <header>
       <h2>{shelf.title}</h2>
-      {#if shelf.layout === "grid" && !wrap}
+      {#if shelf.layout === "grid" && !wrap && !cats}
         <div class="arrows">
-          <button class="press" disabled={atStart} onclick={() => page(-1)} aria-label="Scroll left"><ChevronLeft size={18} /></button>
-          <button class="press" disabled={atEnd} onclick={() => page(1)} aria-label="Scroll right"><ChevronRight size={18} /></button>
+          <button disabled={atStart} onclick={() => page(-1)} aria-label="Scroll left"><ChevronLeft size={18} /></button>
+          <button disabled={atEnd} onclick={() => page(1)} aria-label="Scroll right"><ChevronRight size={18} /></button>
         </div>
       {/if}
     </header>
   {/if}
 
-  {#if shelf.layout === "top"}
+  {#if cats}
+    <div class="tiles">
+      {#each items as it (it.id + it.title)}
+        {@const c = hex(it.subtitle)}
+        <button class="tile" style:--stripe={c ?? "transparent"} onclick={() => nav.go({ name: "browse", id: it.id, hint: it })}>
+          <span class="stripe"></span>
+          <span class="ellipsis">{it.title}</span>
+        </button>
+      {/each}
+    </div>
+  {:else if shelf.layout === "top"}
     {@const top = shelf.items[0]}
     <div class="top">
       <div
@@ -64,7 +74,7 @@
         <div class="hero-art"><Art src={top.thumb} size={400} round={top.kind === "artist"} radius={14} /></div>
         <div class="hero-title">{top.title}</div>
         <div class="hero-sub">{top.subtitle}</div>
-        <button class="hero-play press" onclick={(e) => (e.stopPropagation(), playItem(top))} aria-label="Play">
+        <button class="hero-play" onclick={(e) => (e.stopPropagation(), playItem(top))} aria-label="Play">
           <Glyph name="play" size={20} />
         </button>
       </div>
@@ -83,7 +93,7 @@
   {:else}
     <div class="grid" class:wrap bind:this={scroller} onscroll={onScroll}>
       {#each items as it, i (it.id + i)}
-        <div class="cell" class:wide={it.kind === "video"} in:rise|global={{ delay: delay + Math.min(i, 8) * 35, y: 22, scale: 0.96 }}>
+        <div class="cell" class:wide={it.kind === "video"}>
           <Card item={it} list={items} />
         </div>
       {/each}
@@ -93,7 +103,7 @@
 
 <style>
   .shelf {
-    margin-bottom: 38px;
+    margin-bottom: 34px;
   }
   header {
     display: flex;
@@ -103,28 +113,34 @@
   }
   h2 {
     margin: 0;
-    font-size: 22px;
-    font-weight: 750;
-    letter-spacing: -0.02em;
+    font-size: 18px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
   }
   .arrows {
     display: flex;
     gap: 6px;
   }
   .arrows button {
-    width: 32px;
-    height: 32px;
+    width: 36px;
+    height: 36px;
     border-radius: 50%;
     display: grid;
     place-items: center;
     background: var(--surface);
     transition:
-      background 0.2s,
-      opacity 0.2s,
-      transform var(--spring-bouncy-ms) var(--spring-bouncy);
+      background 0.15s ease-out,
+      opacity 0.15s ease-out;
   }
   .arrows button:hover {
     background: var(--surface-active);
+  }
+  .arrows button:active {
+    background: var(--surface-hover);
+  }
+  .arrows button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   .arrows button:disabled {
     opacity: 0.3;
@@ -161,9 +177,48 @@
   .grid.wrap .cell.wide {
     width: auto;
   }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+    gap: 10px;
+  }
+  .tile {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    height: 48px;
+    padding: 0 14px 0 18px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    font-size: 14px;
+    font-weight: 560;
+    text-align: left;
+    overflow: hidden;
+    transition: background 0.15s ease-out;
+  }
+  .tile:hover {
+    background: var(--surface-hover);
+  }
+  .tile:active {
+    background: var(--surface-active);
+  }
+  .tile:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .stripe {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 4px;
+    background: var(--stripe);
+  }
   .list.cols {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
     column-gap: 16px;
   }
   .top {
@@ -174,28 +229,29 @@
   .hero {
     position: relative;
     padding: 22px;
-    border-radius: 20px;
+    border-radius: 18px;
     background: var(--surface);
-    transition:
-      background 0.25s,
-      transform var(--spring-smooth-ms) var(--spring-smooth);
+    outline: none;
+    transition: background 0.15s ease-out;
   }
   .hero:hover {
     background: var(--surface-hover);
   }
   .hero:active {
-    transform: scale(0.98);
+    background: var(--surface-active);
+  }
+  .hero:focus-visible {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent);
   }
   .hero-art {
     width: 112px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
     border-radius: 14px;
   }
   .hero-title {
     margin-top: 18px;
-    font-size: 28px;
-    font-weight: 780;
-    letter-spacing: -0.025em;
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
     line-height: 1.1;
   }
   .hero-sub {
@@ -214,16 +270,26 @@
     place-items: center;
     background: var(--accent);
     color: #0b0b0e;
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.4);
     opacity: 0;
-    transform: translateY(10px) scale(0.7);
+    transform: translateY(6px);
     transition:
-      opacity 0.2s,
-      transform var(--spring-bouncy-ms) var(--spring-bouncy);
+      opacity 0.15s ease-out,
+      transform 0.15s ease-out;
   }
-  .hero:hover .hero-play {
+  .hero:hover .hero-play,
+  .hero:focus-within .hero-play {
     opacity: 1;
     transform: none;
+  }
+  .hero-play:hover {
+    filter: brightness(1.1);
+  }
+  .hero-play:active {
+    transform: scale(0.94);
+  }
+  .hero-play:focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
   }
   @media (max-width: 1100px) {
     .top {

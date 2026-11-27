@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { Shuffle } from "@lucide/svelte";
+  import { ArrowDownToLine, Check, Shuffle } from "@lucide/svelte";
   import { api, fmtTime, img, type Item, type Page, type Shelf as S } from "$lib/api";
-  import { cachedBrowse, playItem } from "$lib/nav.svelte";
+  import { downloads } from "$lib/downloads.svelte";
+  import { cachedBrowse, loadTracks, playItem } from "$lib/nav.svelte";
   import { player } from "$lib/player.svelte";
-  import { rise } from "$lib/spring";
   import { ui } from "$lib/ui.svelte";
   import Art from "$lib/components/Art.svelte";
   import Artists from "$lib/components/Artists.svelte";
@@ -19,6 +19,7 @@
   let busy = false;
 
   const isArtist = $derived(id.startsWith("UC") || hint?.kind === "artist");
+  const isCategory = $derived(hint?.kind === "category" || id.includes("|") || id.startsWith("FEmusic_moods"));
   const isAlbum = $derived(id.startsWith("MPRE") || hint?.kind === "album");
   const h = $derived(page?.header);
   const title = $derived(h?.title || hint?.title || "");
@@ -68,20 +69,35 @@
     else if (tracks.length) api.play(tracks, 0, true).then(() => shuffle && player.shuffle());
   }
   let descOpen = $state(false);
+
+  const allDone = $derived(tracks.length > 0 && tracks.every((t) => downloads.has(t.id)));
+  const dling = $derived(tracks.some((t) => downloads.busy(t.id)));
+  async function downloadAll() {
+    try {
+      const all = await loadTracks({ id });
+      if (!all.length) return ui.notify("No songs to download");
+      await downloads.add(all);
+      ui.notify(`Downloading ${all.length} songs`);
+    } catch (e) {
+      ui.notify(String(e));
+    }
+  }
 </script>
 
 <div class="browse">
   {#if err}
     <p class="err">{err}</p>
   {:else}
-    {#if isArtist}
-      <div class="artist-hero" in:rise|global={{ y: 0, scale: 1.04, blur: 10, preset: "gentle" }}>
+    {#if isCategory}
+      <h1 class="cat">{title || "Browse"}</h1>
+    {:else if isArtist}
+      <div class="artist-hero">
         {#if thumb}<img src={img(thumb, 1400)} alt="" />{/if}
         <div class="fade"></div>
         <div class="ah-content">
-          <h1 in:rise|global={{ delay: 80, y: 20 }}>{title}</h1>
+          <h1>{title}</h1>
           {#if h?.subtitle}<div class="ah-sub">{h.subtitle}</div>{/if}
-          <div class="actions" in:rise|global={{ delay: 140 }}>
+          <div class="actions">
             <button class="play press" onclick={() => playAll()}><Glyph name="play" size={18} /> Play</button>
             <button class="ghost press" onclick={() => playAll(true)}><Shuffle size={16} /> Shuffle</button>
           </div>
@@ -89,24 +105,27 @@
       </div>
     {:else}
       <header class="hdr">
-        <div class="cover" in:rise|global={{ y: 24, scale: 0.92, preset: "smooth" }}>
+        <div class="cover">
           <Art src={thumb} size={600} radius={16} />
         </div>
         <div class="info">
-          <div class="kind" in:rise|global={{ delay: 60 }}>{h?.subtitle || (isAlbum ? "Album" : "Playlist")}</div>
-          <h1 class:long={title.length > 28} in:rise|global={{ delay: 90, y: 18 }}>{title}</h1>
-          <div class="by" in:rise|global={{ delay: 120 }}>
+          <div class="kind">{h?.subtitle || (isAlbum ? "Album" : "Playlist")}</div>
+          <h1 class:long={title.length > 28}>{title}</h1>
+          <div class="by">
             {#if h?.artists.length}<Artists artists={h.artists} />{/if}
             {#if tracks.length}
               <span class="muted">· {h?.secondSubtitle || `${tracks.length} songs${totalSecs ? ", " + fmtTime(totalSecs) : ""}`}</span>
             {/if}
           </div>
           {#if h?.description}
-            <button class="desc" class:open={descOpen} onclick={() => (descOpen = !descOpen)} in:rise|global={{ delay: 150 }}>{h.description}</button>
+            <button class="desc" class:open={descOpen} onclick={() => (descOpen = !descOpen)}>{h.description}</button>
           {/if}
-          <div class="actions" in:rise|global={{ delay: 180 }}>
+          <div class="actions">
             <button class="play press" onclick={() => playAll()} disabled={!page}><Glyph name="play" size={18} /> Play</button>
             <button class="ghost press" onclick={() => playAll(true)} disabled={!page}><Shuffle size={16} /> Shuffle</button>
+            <button class="ghost press" onclick={downloadAll} disabled={!page || !tracks.length || allDone || dling}>
+              {#if allDone}<Check size={16} /> Downloaded{:else}<ArrowDownToLine size={16} /> {dling ? "Downloading" : "Download"}{/if}
+            </button>
           </div>
         </div>
       </header>
@@ -117,7 +136,7 @@
         <Skeleton rows={1} />
       {:else}
         {#each shelves as s, i (s.title + i)}
-          <Shelf shelf={s} numbered={isAlbum && s.layout === "list"} wrap={!isArtist && s.layout === "list"} delay={120 + Math.min(i, 4) * 60} />
+          <Shelf shelf={s} numbered={isAlbum && s.layout === "list"} wrap={!isArtist && s.layout === "list"} />
         {/each}
         <div bind:this={sentinel}></div>
       {/if}
@@ -136,7 +155,6 @@
     width: 232px;
     flex-shrink: 0;
     border-radius: 16px;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
   }
   .info {
     min-width: 0;
@@ -149,13 +167,13 @@
   }
   h1 {
     margin: 6px 0 10px;
-    font-size: 52px;
-    font-weight: 850;
-    letter-spacing: -0.04em;
+    font-size: 44px;
+    font-weight: 800;
+    letter-spacing: -0.035em;
     line-height: 1.02;
   }
   h1.long {
-    font-size: 38px;
+    font-size: 32px;
   }
   .by {
     font-size: 14.5px;
@@ -201,11 +219,15 @@
   }
   .actions button:disabled {
     opacity: 0.5;
+    pointer-events: none;
+  }
+  .actions button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   .play {
     background: var(--accent);
     color: #0b0b0e;
-    box-shadow: 0 10px 26px color-mix(in srgb, var(--accent) 30%, transparent);
   }
   .play:hover {
     filter: brightness(1.08);
@@ -215,6 +237,9 @@
   }
   .ghost:hover {
     background: rgba(255, 255, 255, 0.16);
+  }
+  .ghost:active {
+    background: rgba(255, 255, 255, 0.2);
   }
   .artist-hero {
     position: relative;
@@ -242,17 +267,27 @@
     bottom: 24px;
   }
   .ah-content h1 {
-    font-size: 64px;
-    text-shadow: 0 4px 30px rgba(0, 0, 0, 0.4);
+    font-size: 56px;
   }
   .ah-sub {
     color: var(--text-2);
     font-size: 14px;
+  }
+  h1.cat {
+    font-size: 36px;
+    font-weight: 800;
+    margin: 0 0 28px;
   }
   .content.pad {
     padding-top: 28px;
   }
   .err {
     color: var(--text-2);
+  }
+  .hdr h1 {
+    overflow-wrap: anywhere;
+  }
+  .actions {
+    flex-wrap: wrap;
   }
 </style>

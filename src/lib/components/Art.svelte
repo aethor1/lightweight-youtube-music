@@ -45,8 +45,8 @@
     opacity: 0;
     transform: scale(1.04);
     transition:
-      opacity 0.45s ease,
-      transform 0.7s cubic-bezier(0.2, 0.8, 0.2, 1);
+      opacity 0.25s ease-out,
+      transform 0.25s ease-out;
   }
   img.loaded {
     opacity: 1;

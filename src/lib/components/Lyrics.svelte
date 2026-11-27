@@ -1,10 +1,16 @@
+<script lang="ts" module>
+  import type { Lyrics } from "$lib/api";
+  // Per-song cache (module-level) so remounts / revisits never refetch or flash a loader.
+  const cache = new Map<string, Lyrics>();
+</script>
+
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { api, type Item, type Lyrics } from "$lib/api";
+  import { api, type Item } from "$lib/api";
   import { player } from "$lib/player.svelte";
-  import { rise } from "$lib/spring";
+  import { fade } from "svelte/transition";
 
-  let { item }: { item: Item | null } = $props();
+  let { item, visible = true }: { item: Item | null; visible?: boolean } = $props();
 
   let lyrics = $state<Lyrics | null>(null);
   let loading = $state(false);
@@ -15,14 +21,23 @@
   const itemId = $derived(item?.id);
   $effect(() => {
     const id = itemId;
-    lyrics = null;
+    placed = false;
     failed = false;
+    const hit = id ? cache.get(id) : undefined;
+    if (hit) {
+      lyrics = hit;
+      loading = false;
+      return;
+    }
+    lyrics = null;
     if (!id) return;
     loading = true;
     const it = untrack(() => $state.snapshot(item) as Item);
     api
       .lyrics(it)
       .then((l) => {
+        if (cache.size > 30) cache.delete(cache.keys().next().value!);
+        cache.set(id, l);
         if (itemId === id) lyrics = l;
       })
       .catch(() => (failed = true))
@@ -71,6 +86,9 @@
   let following = $state(true);
   let manual = $state(0);
   let resume: ReturnType<typeof setTimeout> | undefined;
+  // `instant` = no transition (first placement, becoming visible, new song).
+  let instant = $state(true);
+  let placed = false;
 
   function targetFor(i: number) {
     const el = els[Math.max(0, i)];
@@ -79,12 +97,23 @@
   }
 
   $effect(() => {
-    // re-run on active / size / content change
+    // re-run on active / size / content / visibility change
     void active;
     void vh;
     void lines.length;
+    void lyrics;
+    if (!visible || !vh) {
+      placed = false;
+      return;
+    }
     tick().then(() => {
-      if (following) scrollY = targetFor(active);
+      if (!following) return;
+      if (!placed && lines.length) {
+        placed = true;
+        instant = true;
+        scrollY = targetFor(active);
+        requestAnimationFrame(() => requestAnimationFrame(() => (instant = false)));
+      } else scrollY = targetFor(active);
     });
   });
 
@@ -112,18 +141,17 @@
 
   function lineStyle(i: number) {
     const d = i - active;
-    const isActive = d === 0;
-    // Staggered wave: lines below the active one trail behind, like Apple Music.
-    const delay = following ? Math.min(Math.max(d + 1, 0) * 42, 460) : 0;
-    const blur = following ? (isActive ? 0 : Math.min(Math.abs(d), 5) * 0.65) : 0;
-    const dur = following ? "var(--spring-lyric-ms)" : "220ms";
-    const ease = following ? "var(--spring-lyric)" : "cubic-bezier(.2,.8,.2,1)";
-    return [
-      `transform: translate3d(0, ${-y}px, 0) scale(${isActive ? 1 : 0.965})`,
-      `filter: blur(${blur}px)`,
-      `transition: transform ${dur} ${ease} ${delay}ms, filter .55s ease, opacity .5s ease, color .4s`,
-    ].join(";");
+    // Lines far off-screen skip the filter entirely (it's invisible there and costs repaints).
+    const blur = following && d !== 0 && Math.abs(d) <= 14 ? Math.min(Math.abs(d), 5) * 0.65 : 0;
+    return `transform: scale(${d === 0 ? 1 : 0.965}); filter: ${blur ? `blur(${blur}px)` : "none"}`;
   }
+
+  // One transform for the whole block (lines + credit) so they can never drift apart.
+  const blockStyle = $derived(
+    `transform: translate3d(0, ${-y}px, 0); transition: ${
+      instant ? "none" : following ? "transform 420ms cubic-bezier(.22,.8,.3,1)" : "transform 160ms cubic-bezier(.2,.8,.2,1)"
+    }`,
+  );
 
   function gapProgress(l: Line) {
     return Math.min(1, Math.max(0, (player.pos - l.t) / Math.max(0.1, l.end - l.t)));
@@ -132,13 +160,13 @@
 
 <div class="lyrics" bind:this={viewport} bind:clientHeight={vh} onwheel={wheel}>
   {#if loading}
-    <div class="state" in:rise|global>
+    <div class="state" in:fade={{ duration: 180 }}>
       <div class="shimmer"></div>
       <div class="shimmer w2"></div>
       <div class="shimmer w3"></div>
     </div>
   {:else if lines.length}
-    <div class="lines" class:hovering={!following}>
+    <div class="lines" class:hovering={!following} style={blockStyle}>
       {#each lines as l, i (l.t + ":" + i)}
         {#if l.gap}
           <div class="line gap" class:on={i === active} bind:this={els[i]} style={lineStyle(i)}>
@@ -162,19 +190,19 @@
           >
         {/if}
       {/each}
-      <div class="credit" style="transform: translate3d(0, {-y}px, 0)">Lyrics from {lyrics?.source}</div>
+      <div class="credit">Lyrics from {lyrics?.source}</div>
     </div>
   {:else if lyrics?.plain}
-    <div class="plain" in:rise|global>
+    <div class="plain" in:fade={{ duration: 180 }}>
       {#each lyrics.plain.split(/\n{2,}/) as para}
         <p>{para}</p>
       {/each}
       <div class="credit static">Lyrics from {lyrics.source} · not time-synced</div>
     </div>
   {:else if lyrics?.instrumental}
-    <div class="state empty" in:rise|global>Instrumental</div>
+    <div class="state empty" in:fade={{ duration: 180 }}>Instrumental</div>
   {:else if item}
-    <div class="state empty" in:rise|global>{failed ? "Couldn't load lyrics" : "No lyrics for this song"}</div>
+    <div class="state empty" in:fade={{ duration: 180 }}>{failed ? "Couldn't load lyrics" : "No lyrics for this song"}</div>
   {/if}
 </div>
 
@@ -187,6 +215,7 @@
   }
   .lines {
     padding: 0 8px;
+    will-change: transform;
   }
   .line {
     display: block;
@@ -201,13 +230,24 @@
     border-radius: 14px;
     color: rgba(255, 255, 255, 0.3);
     transform-origin: left center;
-    will-change: transform;
     text-wrap: balance;
     cursor: pointer;
+    transition:
+      transform 300ms cubic-bezier(.22, .8, .3, 1),
+      filter 300ms ease-out,
+      background 0.15s,
+      color 0.25s;
   }
   .line:hover {
     background: rgba(255, 255, 255, 0.06);
     color: rgba(255, 255, 255, 0.55);
+  }
+  .line:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+    outline-offset: -2px;
+  }
+  .line:active {
+    background: rgba(255, 255, 255, 0.1);
   }
   .line.past {
     color: rgba(255, 255, 255, 0.24);
@@ -256,7 +296,6 @@
     padding: 28px 24px 50vh;
     font-size: 12px;
     color: var(--text-3);
-    transition: transform var(--spring-lyric-ms) var(--spring-lyric);
   }
   .credit.static {
     padding: 24px 0 30vh;

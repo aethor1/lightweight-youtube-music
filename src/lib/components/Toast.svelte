@@ -5,7 +5,7 @@
 
 {#if ui.toast}
   {#key ui.toast.id}
-    <div class="toast" in:rise|global={{ y: 20, scale: 0.94, preset: "bouncy" }} out:sink={{ y: 10 }}>{ui.toast.text}</div>
+    <div class="toast" in:rise|global={{ y: 20, scale: 0.94, preset: "snappy" }} out:sink={{ y: 10 }}>{ui.toast.text}</div>
   {/key}
 {/if}
 

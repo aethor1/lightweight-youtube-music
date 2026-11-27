@@ -77,7 +77,7 @@
     border-radius: 4px;
     background: rgba(255, 255, 255, 0.14);
     overflow: hidden;
-    transition: height var(--spring-snappy-ms) var(--spring-snappy);
+    transition: height 180ms cubic-bezier(.2,.8,.2,1);
   }
   .track:hover .rail,
   .drag .rail {

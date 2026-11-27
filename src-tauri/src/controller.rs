@@ -1,11 +1,29 @@
 //! Playback controller: queue, repeat/shuffle, autoplay radio, and glue between
 //! the resolver, the audio thread, the UI and the OS media controls.
 
-use crate::{audio, media, models::Item, resolver::Resolver, yt::Yt};
+use crate::{
+    audio,
+    downloads::Downloads,
+    media,
+    models::Item,
+    resolver::Resolver,
+    stream::{Stream, StreamSource},
+    yt::Yt,
+};
+use anyhow::{anyhow, Result};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::sync::{mpsc::Sender, Arc, OnceLock};
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    mpsc::Sender,
+    Arc, OnceLock,
+};
 use tauri::{AppHandle, Emitter};
+
+/// Played items kept behind the current one in Up next.
+const MAX_PLAYED: usize = 50;
+/// Radio extension tops the queue up to about this many items ahead.
+const RADIO_AHEAD: usize = 50;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
@@ -21,6 +39,9 @@ struct State {
     queue: Vec<Item>,
     unshuffled: Option<Vec<Item>>,
     index: Option<usize>,
+    /// Where the list the user last started begins (items before it are kept history).
+    /// Repeat-all wraps here, not into that history.
+    base: usize,
     token: u64,
     playing: bool,
     loading: bool,
@@ -55,10 +76,28 @@ pub struct Pos {
 pub struct Controller {
     app: AppHandle,
     yt: Arc<Yt>,
-    resolver: Arc<Resolver>,
+    res: Arc<Resolver>,
+    dl: Arc<Downloads>,
     audio: Sender<audio::Cmd>,
     st: Mutex<State>,
+    /// The playing song's stream, and the next song's prewarmed one. Nothing else is kept.
+    cur: Mutex<Option<Arc<Stream>>>,
+    next_up: Mutex<Option<Arc<Stream>>>,
+    extending: AtomicBool,
+    /// Bumped per seek so only the newest prepared seek is applied.
+    seek_serial: Arc<AtomicU64>,
     pub media: OnceLock<Sender<media::Upd>>,
+}
+
+fn trim_played(st: &mut State) {
+    if let Some(i) = st.index {
+        if i > MAX_PLAYED {
+            let cut = i - MAX_PLAYED;
+            st.queue.drain(..cut);
+            st.index = Some(i - cut);
+            st.base = st.base.saturating_sub(cut);
+        }
+    }
 }
 
 fn rand_u64() -> u64 {
@@ -74,15 +113,20 @@ fn rand_u64() -> u64 {
 }
 
 impl Controller {
-    pub fn new(app: AppHandle, yt: Arc<Yt>, resolver: Arc<Resolver>) -> Arc<Self> {
+    pub fn new(app: AppHandle, yt: Arc<Yt>, res: Arc<Resolver>, dl: Arc<Downloads>) -> Arc<Self> {
         let (etx, mut erx) = tokio::sync::mpsc::unbounded_channel();
         let audio = audio::spawn(etx);
         let ctl = Arc::new(Self {
             app,
             yt,
-            resolver,
+            res,
+            dl,
             audio,
             st: Mutex::new(State { volume: 0.8, ..Default::default() }),
+            cur: Mutex::new(None),
+            next_up: Mutex::new(None),
+            extending: AtomicBool::new(false),
+            seek_serial: Arc::new(AtomicU64::new(0)),
             media: OnceLock::new(),
         });
         let _ = ctl.audio.send(audio::Cmd::Volume(0.8));
@@ -148,6 +192,7 @@ impl Controller {
     fn load(self: &Arc<Self>, paused: bool) {
         let (token, item) = {
             let mut st = self.st.lock();
+            trim_played(&mut st);
             let Some(item) = st.index.and_then(|i| st.queue.get(i).cloned()) else { return };
             st.token += 1;
             st.loading = true;
@@ -157,21 +202,22 @@ impl Controller {
             st.dur = item.duration.unwrap_or(0) as f64;
             (st.token, item)
         };
+        self.stop_stream();
         let _ = self.audio.send(audio::Cmd::Stop);
         self.emit();
         self.push_media_meta();
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
-            let res = me.resolver.get(&item.id).await;
+            let res = me.open_source(&item.id, token).await;
             let mut st = me.st.lock();
             if st.token != token {
                 return;
             }
             match res {
-                Ok(path) => {
+                Ok(src) => {
                     let paused = !st.playing;
                     drop(st);
-                    let _ = me.audio.send(audio::Cmd::Load { path, token, paused });
+                    let _ = me.audio.send(audio::Cmd::Load { src, token, paused });
                 }
                 Err(e) => {
                     st.loading = false;
@@ -184,17 +230,79 @@ impl Controller {
         });
     }
 
+    fn stop_stream(&self) {
+        if let Some(s) = self.cur.lock().take() {
+            s.cancel();
+        }
+    }
+
+    /// A ready-to-play source: the downloaded file if there is one, else a memory stream
+    /// (reusing the prewarmed one when it matches). The decoder is built off the audio thread.
+    async fn open_source(self: &Arc<Self>, id: &str, token: u64) -> Result<audio::Src> {
+        if let Some(p) = self.dl.path(id) {
+            let src = tauri::async_runtime::spawn_blocking(move || -> Result<audio::Src> {
+                Ok(Box::new(rodio::Decoder::try_from(std::fs::File::open(p)?)?))
+            });
+            return src.await?;
+        }
+        let pre = {
+            let mut n = self.next_up.lock();
+            if n.as_ref().is_some_and(|s| s.id == id) { n.take() } else { None }
+        };
+        let s = match pre {
+            Some(s) => s,
+            None => Stream::open(self.res.clone(), id.to_string(), true).await?,
+        };
+        s.activate();
+        {
+            let st = self.st.lock();
+            if st.token != token {
+                s.cancel();
+                return Err(anyhow!("superseded"));
+            }
+            *self.cur.lock() = Some(s.clone());
+        }
+        let src = tauri::async_runtime::spawn_blocking(move || StreamSource::new(s)).await?.map_err(|e| anyhow!("{e}"))?;
+        Ok(Box::new(src))
+    }
+
+    /// Prewarm the song after the current one (URLs + first chunk); drop any other prewarm.
     fn prefetch_next(self: &Arc<Self>) {
         let next = {
             let st = self.st.lock();
             st.index.and_then(|i| st.queue.get(i + 1)).map(|i| i.id.clone())
         };
-        if let Some(id) = next {
-            let r = self.resolver.clone();
-            tauri::async_runtime::spawn(async move {
-                let _ = r.get(&id).await;
-            });
+        let next = next.filter(|id| self.dl.path(id).is_none());
+        {
+            let mut n = self.next_up.lock();
+            if n.as_ref().map(|s| &s.id) == next.as_ref() {
+                return;
+            }
+            if let Some(old) = n.take() {
+                old.cancel();
+            }
         }
+        let Some(id) = next else { return };
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let Ok(s) = Stream::open(me.res.clone(), id.clone(), false).await else { return };
+            let still_next = {
+                let st = me.st.lock();
+                st.index.and_then(|i| st.queue.get(i + 1)).is_some_and(|i| i.id == id)
+            };
+            let mut n = me.next_up.lock();
+            if still_next && n.is_none() {
+                *n = Some(s);
+            } else {
+                s.cancel();
+            }
+        });
+    }
+
+    /// Hover warm-up from the UI: resolve the fast URL only.
+    pub fn prewarm(&self, id: String) {
+        let r = self.res.clone();
+        tauri::async_runtime::spawn(async move { r.prewarm(&id).await });
     }
 
     fn on_audio(self: &Arc<Self>, e: audio::Evt) {
@@ -227,9 +335,20 @@ impl Controller {
                 self.prefetch_next();
             }
             audio::Evt::Ended { token } => {
-                if self.st.lock().token == token {
-                    self.advance(true);
+                if self.st.lock().token != token {
+                    return;
                 }
+                // A stream that died mid-song ends the decoder too: report it, don't skip on.
+                let err = self.cur.lock().as_ref().and_then(|s| s.error());
+                if let Some(e) = err {
+                    let mut st = self.st.lock();
+                    st.playing = false;
+                    st.error = Some(format!("Playback stopped: {e}"));
+                    drop(st);
+                    self.emit();
+                    return;
+                }
+                self.advance(true);
             }
             audio::Evt::Failed { token, msg } => {
                 let mut st = self.st.lock();
@@ -256,9 +375,19 @@ impl Controller {
         let seed = items[index].id.clone();
         {
             let mut st = self.st.lock();
-            st.queue = items;
+            // Keep what was already played (through the current song) visible in front.
+            let mut played: Vec<Item> = match st.index {
+                Some(c) => st.queue.iter().take(c + 1).cloned().collect(),
+                None => vec![],
+            };
+            played.retain(|p| !items.iter().any(|i| i.id == p.id));
+            let start = played.len();
+            played.extend(items);
+            st.queue = played;
             st.unshuffled = None;
-            st.index = Some(index);
+            st.index = Some(start + index);
+            st.base = start;
+            trim_played(&mut st);
         }
         self.load(false);
         if radio {
@@ -275,6 +404,42 @@ impl Controller {
         Ok(())
     }
 
+    /// Extend Up next with radio from the last queued song (user scrolled to the bottom).
+    pub fn queue_more(self: &Arc<Self>) {
+        let seed = self.st.lock().queue.last().map(|i| i.id.clone());
+        let Some(seed) = seed else { return };
+        if self.extending.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Ok(radio) = me.yt.radio(&seed).await {
+                if me.append_radio(radio, None) {
+                    me.emit();
+                    me.prefetch_next();
+                }
+            }
+            me.extending.store(false, Ordering::SeqCst);
+        });
+    }
+
+    /// Append unseen radio items, up to `cap` items ahead of the current one. True if any were added.
+    fn append_radio(&self, radio: Vec<Item>, cap: Option<usize>) -> bool {
+        let mut st = self.st.lock();
+        let before = st.queue.len();
+        let mut ahead = before.saturating_sub(st.index.map_or(0, |i| i + 1));
+        for it in radio {
+            if cap.is_some_and(|c| ahead >= c) {
+                break;
+            }
+            if !st.queue.iter().any(|q| q.id == it.id) {
+                st.queue.push(it);
+                ahead += 1;
+            }
+        }
+        st.queue.len() > before
+    }
+
     fn extend_with_radio(self: &Arc<Self>, seed: String, then_advance: bool) {
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
@@ -284,16 +449,7 @@ impl Controller {
                 }
                 return;
             };
-            let added = {
-                let mut st = me.st.lock();
-                let before = st.queue.len();
-                for it in radio {
-                    if !st.queue.iter().any(|q| q.id == it.id) {
-                        st.queue.push(it);
-                    }
-                }
-                st.queue.len() > before
-            };
+            let added = me.append_radio(radio, Some(RADIO_AHEAD));
             if then_advance {
                 if added {
                     {
@@ -332,7 +488,7 @@ impl Controller {
             drop(st);
             self.load(false);
         } else if st.repeat == Repeat::All && !st.queue.is_empty() {
-            st.index = Some(0);
+            st.index = Some(st.base.min(i));
             drop(st);
             self.load(false);
         } else {
@@ -384,9 +540,33 @@ impl Controller {
     }
 
     pub fn seek(&self, s: f64) {
-        self.st.lock().pos = s;
-        let _ = self.audio.send(audio::Cmd::Seek(s));
+        let s = s.max(0.0);
+        let token = {
+            let mut st = self.st.lock();
+            st.pos = s;
+            st.token
+        };
         self.push_media_state();
+        // Downloaded files seek in place. Streams rebuild their decoder, which can block on the
+        // network when seeking ahead of what's buffered, so prepare it here and swap it in.
+        let Some(stream) = self.cur.lock().clone() else {
+            let _ = self.audio.send(audio::Cmd::Seek(s));
+            return;
+        };
+        let serial = self.seek_serial.fetch_add(1, Ordering::SeqCst) + 1;
+        let audio = self.audio.clone();
+        let latest = self.seek_serial.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            use rodio::Source;
+            let Ok(mut src) = StreamSource::new(stream) else { return };
+            if s > 0.0 && src.try_seek(std::time::Duration::from_secs_f64(s)).is_err() {
+                return;
+            }
+            // A newer seek superseded this one.
+            if latest.load(Ordering::SeqCst) == serial {
+                let _ = audio.send(audio::Cmd::Replace { src: Box::new(src), token, at: s });
+            }
+        });
     }
 
     pub fn set_volume(&self, v: f32) {
@@ -413,12 +593,27 @@ impl Controller {
         }
         let cur = st.index;
         st.queue.remove(i);
+        if i < st.base {
+            st.base -= 1;
+        }
         match cur {
             Some(c) if i < c => st.index = Some(c - 1),
             Some(c) if i == c => {
+                // Removing the last upcoming song stops instead of replaying played history.
+                if c >= st.queue.len() {
+                    st.index = if st.queue.is_empty() { None } else { Some(st.queue.len() - 1) };
+                    st.playing = false;
+                    st.pos = 0.0;
+                    drop(st);
+                    self.stop_stream();
+                    let _ = self.audio.send(audio::Cmd::Stop);
+                    self.emit();
+                    return;
+                }
                 if st.queue.is_empty() {
                     st.index = None;
                     drop(st);
+                    self.stop_stream();
                     let _ = self.audio.send(audio::Cmd::Stop);
                     self.emit();
                     return;
@@ -468,6 +663,7 @@ impl Controller {
                 None => {
                     st.queue = items;
                     st.index = Some(0);
+                    st.base = 0;
                     true
                 }
                 Some(c) => {
@@ -500,19 +696,35 @@ impl Controller {
             st.index = orig.iter().position(|i| i.id == cur_id).or(Some(0));
             st.queue = orig;
         } else {
+            // Only what's after the current song is shuffled; played items stay put.
             st.unshuffled = Some(st.queue.clone());
-            let cur = st.queue.remove(c);
-            let mut rest = std::mem::take(&mut st.queue);
+            let mut rest = st.queue.split_off(c + 1);
             for i in (1..rest.len()).rev() {
                 let j = (rand_u64() % (i as u64 + 1)) as usize;
                 rest.swap(i, j);
             }
-            rest.insert(0, cur);
-            st.queue = rest;
-            st.index = Some(0);
+            st.queue.extend(rest);
         }
         drop(st);
         self.emit();
         self.prefetch_next();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trim_keeps_list_start() {
+        let item = |n: usize| Item { id: format!("v{n}"), ..Default::default() };
+        let mut st = State { queue: (0..120).map(item).collect(), index: Some(100), base: 70, ..Default::default() };
+        trim_played(&mut st);
+        assert_eq!(st.index, Some(MAX_PLAYED));
+        assert_eq!(st.queue[st.index.unwrap()].id, "v100");
+        assert_eq!(st.queue[st.base].id, "v70");
+        let mut st = State { queue: (0..120).map(item).collect(), index: Some(100), base: 10, ..Default::default() };
+        trim_played(&mut st);
+        assert_eq!(st.base, 0, "list start trimmed away clamps to the front");
     }
 }

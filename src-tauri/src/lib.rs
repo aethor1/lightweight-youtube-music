@@ -1,12 +1,14 @@
 mod audio;
 mod catalog;
 mod controller;
+mod downloads;
 mod lyrics;
 mod media;
 mod models;
 mod palette;
 mod parse;
 mod resolver;
+mod stream;
 mod yt;
 
 use controller::{Controller, Repeat};
@@ -19,13 +21,40 @@ use tauri::{
     webview::PageLoadEvent,
     AppHandle, Emitter, Manager, State, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
-use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 pub struct AppState {
     yt: Arc<yt::Yt>,
     ctl: Arc<Controller>,
+    dl: Arc<downloads::Downloads>,
+    settings: Mutex<Settings>,
     lyrics: Mutex<HashMap<String, lyrics::Lyrics>>,
     data_dir: PathBuf,
+}
+
+// ---- settings / global hotkeys -------------------------------------------------
+
+/// Ctrl+Alt+Space, Ctrl+Alt+Right, Ctrl+Alt+Left: toggle, next, prev.
+fn hotkeys() -> [Shortcut; 3] {
+    let m = Some(Modifiers::CONTROL | Modifiers::ALT);
+    [Shortcut::new(m, Code::Space), Shortcut::new(m, Code::ArrowRight), Shortcut::new(m, Code::ArrowLeft)]
+}
+
+fn load_settings(dir: &PathBuf) -> Settings {
+    std::fs::read_to_string(dir.join("settings.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn apply_hotkeys(app: &AppHandle, on: bool) {
+    let gs = app.global_shortcut();
+    for sc in hotkeys() {
+        if on {
+            if !gs.is_registered(sc) {
+                let _ = gs.register(sc);
+            }
+        } else if gs.is_registered(sc) {
+            let _ = gs.unregister(sc);
+        }
+    }
 }
 
 type R<T> = Result<T, String>;
@@ -159,41 +188,41 @@ async fn add_to_playlist(st: State<'_, AppState>, playlist_id: String, video_ids
 /// Resolve the stream for `id` ahead of time (hover / queued next).
 #[tauri::command]
 fn prewarm(st: State<AppState>, id: String) {
-    let _ = (st, id);
+    st.ctl.prewarm(id)
 }
 
 /// Extend the up-next queue (radio continuation) when the user scrolls down.
 #[tauri::command]
 fn queue_more(st: State<AppState>) {
-    let _ = st;
+    st.ctl.queue_more()
 }
 
 /// Save these songs for offline. Progress arrives as "download" events (DownloadEvt).
 #[tauri::command]
 fn download(st: State<AppState>, items: Vec<Item>) {
-    let _ = (st, items);
+    st.dl.start(items)
 }
 
 #[tauri::command]
 fn downloads(st: State<AppState>) -> Vec<Item> {
-    let _ = st;
-    vec![]
+    st.dl.list()
 }
 
 #[tauri::command]
 fn remove_download(st: State<AppState>, id: String) {
-    let _ = (st, id);
+    st.dl.remove(&id)
 }
 
 #[tauri::command]
 fn get_settings(st: State<AppState>) -> Settings {
-    let _ = st;
-    Settings::default()
+    st.settings.lock().clone()
 }
 
 #[tauri::command]
 fn set_settings(app: AppHandle, st: State<AppState>, s: Settings) {
-    let _ = (app, st, s);
+    apply_hotkeys(&app, s.global_hotkeys);
+    let _ = std::fs::write(st.data_dir.join("settings.json"), serde_json::to_string(&s).unwrap_or_default());
+    *st.settings.lock() = s;
 }
 
 #[tauri::command]
@@ -296,21 +325,18 @@ fn show_main(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let toggle_sc = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Space);
-    let next_sc = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::ArrowRight);
-    let prev_sc = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::ArrowLeft);
-
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(
+            // Registered at runtime from settings (off by default), see apply_hotkeys.
             tauri_plugin_global_shortcut::Builder::new()
-                .with_shortcuts([toggle_sc, next_sc, prev_sc])
-                .expect("shortcuts")
                 .with_handler(move |app, sc, ev| {
                     if ev.state() != ShortcutState::Pressed {
                         return;
                     }
-                    let ctl = app.state::<AppState>().ctl.clone();
+                    let [toggle_sc, next_sc, prev_sc] = hotkeys();
+                    let Some(st) = app.try_state::<AppState>() else { return };
+                    let ctl = st.ctl.clone();
                     if sc == &toggle_sc {
                         ctl.toggle()
                     } else if sc == &next_sc {
@@ -325,17 +351,19 @@ pub fn run() {
             let handle = app.handle().clone();
             let data_dir = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
-            let cache = app.path().app_cache_dir()?.join("audio");
             let bin_dir = std::env::current_exe()?.parent().unwrap().to_path_buf();
 
             let yt = Arc::new(yt::Yt::new());
             yt.set_cookie(load_cookie(&data_dir));
-            let resolver = Arc::new(resolver::Resolver::new(bin_dir, data_dir.clone(), cache));
+            let resolver = Arc::new(resolver::Resolver::new(yt.clone(), bin_dir, data_dir.clone()));
             {
                 let r = resolver.clone();
                 tauri::async_runtime::spawn(async move { r.maintain().await });
             }
-            let ctl = Controller::new(handle.clone(), yt.clone(), resolver);
+            let dl = downloads::Downloads::new(handle.clone(), resolver.clone(), &data_dir);
+            let ctl = Controller::new(handle.clone(), yt.clone(), resolver, dl.clone());
+            let settings = load_settings(&data_dir);
+            apply_hotkeys(&handle, settings.global_hotkeys);
 
             // OS media controls (media keys, flyout).
             if let Some(win) = app.get_webview_window("main") {
@@ -385,7 +413,7 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            app.manage(AppState { yt, ctl, lyrics: Mutex::new(HashMap::new()), data_dir });
+            app.manage(AppState { yt, ctl, dl, settings: Mutex::new(settings), lyrics: Mutex::new(HashMap::new()), data_dir });
             Ok(())
         })
         .on_window_event(|win, ev| {
@@ -409,31 +437,80 @@ pub fn run() {
 #[cfg(test)]
 mod live {
     use super::*;
-    #[tokio::test]
+    use rodio::Source;
+    use std::time::{Duration, Instant};
+
+    /// Open + decode the first samples, as the controller does. Returns (open ms, first audio ms).
+    async fn first_audio(r: &Arc<resolver::Resolver>, pre: Option<Arc<stream::Stream>>, id: &str) -> (Arc<stream::Stream>, stream::StreamSource, u128, u128) {
+        let t = Instant::now();
+        let s = match pre {
+            Some(s) => s,
+            None => stream::Stream::open(r.clone(), id.to_string(), true).await.unwrap(),
+        };
+        s.activate();
+        let open = t.elapsed().as_millis();
+        let s2 = s.clone();
+        let mut src = tokio::task::spawn_blocking(move || stream::StreamSource::new(s2)).await.unwrap().unwrap();
+        assert!(src.next().is_some());
+        (s, src, open, t.elapsed().as_millis())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     #[ignore]
-    async fn end_to_end() {
-        let y = yt::Yt::new();
+    async fn streaming() {
+        let y = Arc::new(yt::Yt::new());
         let s = y.search("get lucky daft punk").await.unwrap();
         let song = s.shelves.iter().flat_map(|s| &s.items).find(|i| i.kind == Kind::Song).unwrap().clone();
-        eprintln!("song: {} {} {:?}", song.title, song.id, song.duration);
         let radio = y.radio(&song.id).await.unwrap();
-        eprintln!("radio: {}", radio.len());
-        let home = y.browse("FEmusic_home").await.unwrap();
-        eprintln!("home shelves: {}", home.shelves.len());
-        if let Some(t) = &home.continuation { eprintln!("home more: {}", y.more(t).await.unwrap().shelves.len()); }
-        let mut it = song.clone();
-        if it.duration.is_none() { it.duration = radio[0].duration; }
-        let l = lyrics::fetch(&y, &it).await;
-        eprintln!("lyrics: synced={:?} plain={} src={}", l.synced.as_ref().map(|v| v.len()), l.plain.is_some(), l.source);
+        let next = radio.iter().find(|i| i.id != song.id).unwrap().clone();
+        eprintln!("song: {} {} | next: {} {}", song.title, song.id, next.title, next.id);
+
         let bin = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/debug");
-        let tmp = std::env::temp_dir().join("music-e2e");
-        let r = resolver::Resolver::new(bin, tmp.clone(), tmp.join("cache"));
-        let p = r.get(&song.id).await.unwrap();
-        eprintln!("audio: {} bytes", std::fs::metadata(&p).unwrap().len());
-        let d = rodio::Decoder::try_from(std::fs::File::open(&p).unwrap()).unwrap();
-        use rodio::Source;
-        eprintln!("decoded: {:?} {}Hz", d.total_duration(), d.sample_rate());
-        let pal = palette::extract(y.http(), &big_thumb(song.thumb.as_deref().unwrap())).await.unwrap();
-        eprintln!("palette: {:?}", pal);
+        let tmp = std::env::temp_dir().join("music-e2e"); // yt-dlp self-update copy only, no audio
+        let r = Arc::new(resolver::Resolver::new(y.clone(), bin, tmp));
+
+        // Cold click: nothing resolved yet (open = InnerTube ANDROID_VR resolve).
+        let (st, mut src, open, first) = first_audio(&r, None, &song.id).await;
+        eprintln!("COLD     resolve {open}ms, first decoded samples {first}ms ({}Hz, {:?})", src.sample_rate(), src.total_duration());
+
+        // Meanwhile the controller prewarms the next song (URLs + first chunk, inactive).
+        let pre = stream::Stream::open(r.clone(), next.id.clone(), false).await.unwrap();
+
+        // Full URL (yt-dlp) arrives in the background; then seek past the 1 MiB head.
+        let t = Instant::now();
+        r.full(&song.id).await.unwrap();
+        eprintln!("resolve full (yt-dlp -g, in background): {}ms after first audio", t.elapsed().as_millis());
+        let t = Instant::now();
+        let mut src = tokio::task::spawn_blocking(move || {
+            src.try_seek(Duration::from_secs(150)).unwrap();
+            assert!(src.next().is_some());
+            src
+        })
+        .await
+        .unwrap();
+        eprintln!("seek to 150s (past the head): {}ms", t.elapsed().as_millis());
+        // Decode to the end: the whole file must come through.
+        let t = Instant::now();
+        let (n, mut src) = tokio::task::spawn_blocking(move || (src.by_ref().count(), src)).await.unwrap();
+        eprintln!("decoded the rest: {n} samples in {}ms, stream error: {:?}", t.elapsed().as_millis(), st.error());
+        assert!(st.error().is_none());
+        // Common case: seeking within an already-buffered song (rebuilds the decoder from memory).
+        let t = Instant::now();
+        src.try_seek(Duration::from_secs(30)).unwrap();
+        assert!(src.next().is_some());
+        eprintln!("seek back to 30s (buffered): {}ms", t.elapsed().as_millis());
+        st.cancel();
+
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let (st2, _src2, open, first) = first_audio(&r, Some(pre), &next.id).await;
+        eprintln!("PREWARMED resolve {open}ms, first decoded samples {first}ms");
+        st2.cancel();
+
+        // Hover prewarm (URL only), then click.
+        let third = radio.iter().rev().find(|i| i.id != song.id && i.id != next.id).unwrap();
+        r.prewarm(&third.id).await;
+        let (st3, _src3, open, first) = first_audio(&r, None, &third.id).await;
+        eprintln!("HOVERED  resolve {open}ms, first decoded samples {first}ms");
+        st3.cancel();
     }
 }

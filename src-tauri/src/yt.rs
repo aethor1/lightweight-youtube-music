@@ -34,6 +34,14 @@ pub fn sapisid_from(cookie: &str) -> Option<String> {
     fallback
 }
 
+pub fn browse_body(id: &str, params: Option<&str>) -> Value {
+    let mut b = json!({ "browseId": id });
+    if let Some(p) = params.filter(|p| !p.is_empty()) {
+        b["params"] = json!(p);
+    }
+    b
+}
+
 impl Yt {
     pub fn new() -> Self {
         Self {
@@ -108,8 +116,17 @@ impl Yt {
         Ok(parse::page(&v))
     }
 
+    /// `id` may be `"browseId|params"` (Kind::Category tiles).
     pub async fn browse(&self, id: &str) -> Result<Page> {
-        let v = self.post("browse", json!({ "browseId": id }), "").await?;
+        let (id, params) = match id.split_once('|') {
+            Some((i, p)) => (i, Some(p)),
+            None => (id, None),
+        };
+        self.browse_with(id, params).await
+    }
+
+    pub async fn browse_with(&self, id: &str, params: Option<&str>) -> Result<Page> {
+        let v = self.post("browse", browse_body(id, params), "").await?;
         Ok(parse::page(&v))
     }
 
@@ -161,5 +178,17 @@ impl Yt {
         }
         let v = self.post("account/account_menu", json!({}), "").await?;
         Ok(parse::account(&v))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browse_body_params() {
+        assert_eq!(browse_body("FEmusic_home", None), json!({ "browseId": "FEmusic_home" }));
+        assert_eq!(browse_body("X", Some("abc")), json!({ "browseId": "X", "params": "abc" }));
+        assert_eq!(browse_body("X", Some("")), json!({ "browseId": "X" }));
     }
 }

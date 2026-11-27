@@ -101,7 +101,7 @@
     border-radius: 4px;
     background: rgba(255, 255, 255, 0.14);
     overflow: hidden;
-    transition: height var(--spring-snappy-ms) var(--spring-snappy);
+    transition: height 180ms cubic-bezier(.2,.8,.2,1);
   }
   .big .rail {
     height: 6px;
@@ -140,7 +140,7 @@
     background: #fff;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
     transform: scale(0);
-    transition: transform var(--spring-bouncy-ms) var(--spring-bouncy);
+    transition: transform 200ms cubic-bezier(.2,.8,.2,1);
     pointer-events: none;
   }
   .active .knob {

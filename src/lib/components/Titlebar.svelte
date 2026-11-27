@@ -72,7 +72,7 @@
     transition:
       opacity 0.2s,
       background 0.2s,
-      transform var(--spring-bouncy-ms) var(--spring-bouncy);
+      transform 200ms cubic-bezier(.2,.8,.2,1);
   }
   .navbtns button:hover {
     background: rgba(0, 0, 0, 0.5);

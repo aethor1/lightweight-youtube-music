@@ -12,7 +12,7 @@
   <div class="blob b4"></div>
   {#key art}
     {#if art}
-      <img src={art} alt="" class="art" transition:fade={{ duration: 1400 }} />
+      <img src={art} alt="" class="art" transition:fade={{ duration: 500 }} />
     {/if}
   {/key}
   <div class="shade"></div>

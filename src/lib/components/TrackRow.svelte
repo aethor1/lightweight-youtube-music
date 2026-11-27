@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { ArrowDownToLine } from "@lucide/svelte";
   import { fmtTime, type Item } from "$lib/api";
+  import { downloads } from "$lib/downloads.svelte";
+  import { prewarm } from "$lib/prewarm";
   import { nav, open } from "$lib/nav.svelte";
   import { player } from "$lib/player.svelte";
   import { ui } from "$lib/ui.svelte";
@@ -36,6 +39,7 @@
   class:compact
   role="button"
   tabindex="0"
+  use:prewarm={item}
   ondblclick={() => open(item, list)}
   oncontextmenu={menu}
   onkeydown={(e) => e.key === "Enter" && open(item, list)}
@@ -64,28 +68,41 @@
   </div>
   {#if showAlbum && !compact}
     <div class="album ellipsis">
-      {#if item.album?.id}
+      {#if item.album?.id && item.album.name}
         <button class="link" onclick={(e) => (e.stopPropagation(), nav.go({ name: "browse", id: item.album!.id! }))}>{item.album.name}</button>
       {:else if item.album}{item.album.name}{/if}
     </div>
   {/if}
-  <div class="dur">{item.duration ? fmtTime(item.duration) : ""}</div>
+  <div class="dur">
+    {#if downloads.has(item.id)}
+      <span class="dl" title="Downloaded"><ArrowDownToLine size={13} /></span>
+    {:else if downloads.busy(item.id)}
+      <span class="dl busy" title="Downloading"><ArrowDownToLine size={13} /></span>
+    {/if}
+    <span>{item.duration ? fmtTime(item.duration) : ""}</span>
+  </div>
 </div>
 
 <style>
   .row {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1.4fr) minmax(0, 1fr) 54px;
+    grid-template-columns: 44px minmax(0, 1.4fr) minmax(0, 1fr) 72px;
     align-items: center;
     gap: 14px;
     height: 58px;
     padding: 0 12px 0 8px;
     border-radius: 10px;
-    transition: background 0.18s;
+    transition: background 0.15s ease-out;
     outline: none;
   }
+  .row:focus-visible {
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent);
+  }
+  .row:active {
+    background: var(--surface-active);
+  }
   .compact {
-    grid-template-columns: 44px minmax(0, 1fr) 46px;
+    grid-template-columns: 44px minmax(0, 1fr) 64px;
   }
   .row:hover,
   .row:focus-visible {
@@ -117,7 +134,11 @@
     border-radius: 6px;
     background: rgba(0, 0, 0, 0.45);
     opacity: 0;
-    transition: opacity 0.15s;
+    transition: opacity 0.15s ease-out;
+  }
+  .playbtn:focus-visible {
+    opacity: 1;
+    outline: 2px solid var(--accent);
   }
   .current .playbtn {
     opacity: 1;
@@ -151,6 +172,7 @@
   }
   .sub,
   .album {
+    min-width: 0;
     font-size: 13px;
     color: var(--text-2);
     margin-top: 2px;
@@ -158,19 +180,28 @@
   .badge {
     font-size: 10px;
     font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
     padding: 1px 5px;
     margin-right: 6px;
     border-radius: 4px;
     background: var(--surface-active);
     color: var(--text-2);
   }
+  .dl {
+    display: grid;
+    color: var(--text-3);
+  }
+  .dl.busy {
+    opacity: 0.6;
+  }
   .album button {
     color: inherit;
   }
   .dur {
-    text-align: right;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    white-space: nowrap;
     font-size: 13px;
     color: var(--text-3);
     font-variant-numeric: tabular-nums;

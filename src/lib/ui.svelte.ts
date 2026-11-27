@@ -11,6 +11,7 @@ class Ui {
   loggedIn = $state(false);
   toast = $state<{ id: number; text: string } | null>(null);
   menu = $state<{ x: number; y: number; item: Item } | null>(null);
+  playlistDialog = $state<{ items: Item[] } | null>(null);
 
   private tid = 0;
   notify(text: string) {

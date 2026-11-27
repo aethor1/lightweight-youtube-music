@@ -237,9 +237,64 @@ pub fn panel_item(r: &Value) -> Option<Item> {
         fallback_artist(&rs, &mut item);
         item.subtitle = clean_subtitle(&rs);
     }
+    menu_links(r, &mut item);
     item.duration = r.get("lengthText").map(text).as_deref().and_then(parse_duration);
     item.thumb = r.get("thumbnail").and_then(thumb);
     Some(item)
+}
+
+/// The byline usually carries album/artist ids, but not always (e.g. video
+/// seeds). The row menu's "Go to album" / "Go to artist" entries fill the gaps.
+fn menu_links(r: &Value, item: &mut Item) {
+    let Some(items) = r.pointer("/menu/menuRenderer/items").and_then(Value::as_array) else { return };
+    for e in items {
+        let Some(be) = e.pointer("/menuNavigationItemRenderer/navigationEndpoint/browseEndpoint") else { continue };
+        let Some(id) = s(be, &["browseId"]) else { continue };
+        match page_type(be) {
+            Some("MUSIC_PAGE_TYPE_ALBUM") if item.album.is_none() => {
+                item.album = Some(Link { name: String::new(), id: Some(id) });
+            }
+            Some("MUSIC_PAGE_TYPE_ARTIST") => {
+                if let Some(a) = item.artists.iter_mut().find(|a| a.id.is_none()) {
+                    a.id = Some(id);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Mood/genre/section tile (`musicNavigationButtonRenderer`) -> `Kind::Category`.
+/// `id` is `browseId` or `browseId|params`. `subtitle` carries the tile color as
+/// "#rrggbb" (from `solid.leftStripeColor`, an ARGB integer; alpha dropped), or
+/// is empty when the tile has no color. `thumb` is always None.
+fn nav_button_item(r: &Value) -> Option<Item> {
+    let be = r.pointer("/clickCommand/browseEndpoint")?;
+    let browse = s(be, &["browseId"])?;
+    let id = match s(be, &["params"]) {
+        Some(p) if !p.is_empty() => format!("{browse}|{p}"),
+        _ => browse,
+    };
+    let subtitle = r
+        .pointer("/solid/leftStripeColor")
+        .and_then(Value::as_u64)
+        .map(|c| format!("#{:06x}", c & 0xFF_FFFF))
+        .unwrap_or_default();
+    Some(Item { kind: Kind::Category, id, title: text(r.get("buttonText")?), subtitle, ..Default::default() })
+}
+
+/// Home mood chips: chipCloudRenderer -> chipCloudChipRenderer.
+fn chips(v: &Value) -> Vec<Chip> {
+    let Some(arr) = find(v, "chipCloudRenderer").and_then(|c| c.get("chips")).and_then(Value::as_array) else {
+        return vec![];
+    };
+    arr.iter()
+        .filter_map(|c| {
+            let c = c.get("chipCloudChipRenderer")?;
+            let params = s(c, &["navigationEndpoint", "browseEndpoint", "params"])?;
+            Some(Chip { title: text(c.get("text")?), params })
+        })
+        .collect()
 }
 
 fn card_item(r: &Value) -> Option<Item> {
@@ -271,6 +326,7 @@ fn item_from(key: &str, v: &Value) -> Option<Item> {
         "musicResponsiveListItemRenderer" => responsive_item(v),
         "musicTwoRowItemRenderer" => two_row_item(v),
         "playlistPanelVideoRenderer" | "playlistPanelVideoWrapperRenderer" => panel_item(v),
+        "musicNavigationButtonRenderer" => nav_button_item(v),
         _ => None,
     }?;
     (it.kind != Kind::Unknown).then_some(it)
@@ -462,7 +518,7 @@ pub fn page(v: &Value) -> Page {
     }
     let had_shelves = !w.shelves.is_empty();
     w.group_loose();
-    let mut p = Page { header: header(v), ..Default::default() };
+    let mut p = Page { header: header(v), chips: chips(v), ..Default::default() };
     if let Some(top) = w.top.take() {
         p.shelves.push(top);
     }
@@ -600,6 +656,74 @@ mod tests {
         let p = page(&load("playlist"));
         summary(&p);
         assert_eq!(p.shelves[0].items.len(), 89);
+    }
+
+    #[test]
+    fn home_chips() {
+        let p = page(&load("home_chips"));
+        let t: Vec<&str> = p.chips.iter().map(|c| c.title.as_str()).collect();
+        for want in ["Energize", "Relax", "Feel good", "Commute", "Focus", "Romance", "Sad"] {
+            assert!(t.contains(&want), "missing chip {want}: {t:?}");
+        }
+        assert!(p.chips.iter().all(|c| !c.params.is_empty()));
+        assert!(p.shelves.iter().all(|s| s.title != "Energize"));
+        assert!(!p.shelves.is_empty());
+        let m = page(&load("home_mood"));
+        assert!(!m.shelves.is_empty());
+    }
+
+    #[test]
+    fn discover_tiles() {
+        let p = page(&load("explore"));
+        summary(&p);
+        let tiles: Vec<&Item> = p.shelves.iter().flat_map(|s| &s.items).filter(|i| i.kind == Kind::Category).collect();
+        assert!(tiles.len() >= 6);
+        let t = tiles.iter().find(|i| i.id.starts_with("FEmusic_moods_and_genres_category|")).unwrap();
+        assert!(t.id.starts_with("FEmusic_moods_and_genres_category|"));
+        assert!(t.subtitle.len() == 7 && t.subtitle.starts_with('#'));
+        assert!(t.thumb.is_none());
+        assert!(p.shelves.iter().any(|s| s.items.iter().any(|i| i.kind == Kind::Album)));
+        let m = page(&load("moods"));
+        assert!(m.shelves.iter().map(|s| s.items.len()).sum::<usize>() >= 6);
+    }
+
+    #[test]
+    fn nav_button_color() {
+        let v = serde_json::json!({"buttonText":{"runs":[{"text":"Chill"}]},"solid":{"leftStripeColor":4288988671u64},
+            "clickCommand":{"browseEndpoint":{"browseId":"FEmusic_moods_and_genres_category","params":"abc"}}});
+        let i = nav_button_item(&v).unwrap();
+        assert_eq!((i.title.as_str(), i.id.as_str()), ("Chill", "FEmusic_moods_and_genres_category|abc"));
+        assert_eq!(i.subtitle, format!("#{:06x}", 4288988671u64 & 0xFFFFFF));
+    }
+
+    #[test]
+    fn mood_category_page() {
+        let p = page(&load("mood_category"));
+        summary(&p);
+        let n: usize = p.shelves.iter().map(|s| s.items.iter().filter(|i| i.kind == Kind::Playlist).count()).sum();
+        assert!(n >= 6, "playlists {n}");
+    }
+
+    #[test]
+    fn queue_has_album_and_artist_ids() {
+        let q = queue(&load("next_song"));
+        assert!(q.len() >= 5);
+        let with_album = q.iter().filter(|i| i.album.as_ref().is_some_and(|a| a.id.is_some())).count();
+        assert!(with_album >= 5, "{with_album}");
+        assert_eq!(q[0].album.as_ref().unwrap().name, "Random Access Memories");
+        assert!(q.iter().all(|i| i.artists.iter().all(|a| a.id.is_some())));
+    }
+
+    #[test]
+    fn menu_fills_missing_ids() {
+        let v = serde_json::json!({"videoId":"x","title":{"runs":[{"text":"T"}]},
+            "longBylineText":{"runs":[{"text":"Someone"},{"text":" • "},{"text":"10 views"}]},
+            "menu":{"menuRenderer":{"items":[
+              {"menuNavigationItemRenderer":{"navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_1","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}},
+              {"menuNavigationItemRenderer":{"navigationEndpoint":{"browseEndpoint":{"browseId":"UC1","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}}]}}});
+        let i = panel_item(&v).unwrap();
+        assert_eq!(i.album.unwrap().id.as_deref(), Some("MPREb_1"));
+        assert_eq!(i.artists[0].id.as_deref(), Some("UC1"));
     }
 
     #[test]

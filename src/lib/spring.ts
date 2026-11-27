@@ -8,10 +8,10 @@ export interface SpringOpts {
 }
 
 export const presets = {
-  snappy: { stiffness: 420, damping: 34 },
-  smooth: { stiffness: 190, damping: 25 },
-  gentle: { stiffness: 110, damping: 19 },
-  bouncy: { stiffness: 340, damping: 17 },
+  snappy: { stiffness: 945, damping: 51 },
+  smooth: { stiffness: 427.5, damping: 37.5 },
+  gentle: { stiffness: 247.5, damping: 28.5 },
+  bouncy: { stiffness: 765, damping: 25.5 },
   lyric: { stiffness: 140, damping: 22 },
 } satisfies Record<string, SpringOpts>;
 

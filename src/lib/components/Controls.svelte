@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Repeat, Repeat1, Shuffle } from "@lucide/svelte";
   import { player } from "$lib/player.svelte";
-  import { pop } from "$lib/spring";
+  import { scale } from "svelte/transition";
   import Glyph from "./Glyph.svelte";
 
   let { big = false, compact = false }: { big?: boolean; compact?: boolean } = $props();
@@ -20,7 +20,7 @@
   <button class="main press" class:loading={player.snap.loading} onclick={() => player.toggle()} title="Play/Pause">
     <span class="ring"></span>
     {#key player.snap.playing}
-      <span class="icon" in:pop={{ from: 0.4 }}>
+      <span class="icon" in:scale={{ start: 0.5, duration: 180 }}>
         <Glyph name={player.snap.playing ? "pause" : "play"} size={big ? 30 : compact ? 16 : 18} />
       </span>
     {/key}
@@ -62,7 +62,7 @@
     position: relative;
     transition:
       color 0.2s,
-      transform var(--spring-bouncy-ms) var(--spring-bouncy);
+      transform 200ms cubic-bezier(.2,.8,.2,1);
   }
   .side:hover {
     color: var(--text);
@@ -98,7 +98,7 @@
     color: #0a0a0c;
     box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
     transition:
-      transform var(--spring-bouncy-ms) var(--spring-bouncy),
+      transform 200ms cubic-bezier(.2,.8,.2,1),
       box-shadow 0.3s;
   }
   .big .main {

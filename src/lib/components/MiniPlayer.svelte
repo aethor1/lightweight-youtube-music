@@ -2,7 +2,7 @@
   import { Maximize2 } from "@lucide/svelte";
   import { artistNames, img } from "$lib/api";
   import { player } from "$lib/player.svelte";
-  import { rise } from "$lib/spring";
+  import { fade, scale } from "svelte/transition";
   import Controls from "./Controls.svelte";
 
   let { onExit }: { onExit: () => void } = $props();
@@ -14,12 +14,12 @@
   <div class="bg" style:background-image="url({img(cur?.thumb, 120)})"></div>
   <div class="art" data-tauri-drag-region>
     {#key cur?.thumb}
-      {#if cur?.thumb}<img src={img(cur.thumb, 200)} alt="" in:rise|global={{ scale: 0.8, y: 0, preset: "bouncy" }} />{/if}
+      {#if cur?.thumb}<img src={img(cur.thumb, 200)} alt="" in:scale={{ start: 0.85, duration: 220 }} />{/if}
     {/key}
   </div>
   <div class="meta" data-tauri-drag-region>
     {#key cur?.id}
-      <div in:rise|global={{ y: 6, preset: "snappy" }}>
+      <div in:fade={{ duration: 160 }}>
         <div class="t ellipsis">{cur?.title ?? "Nothing playing"}</div>
         <div class="s ellipsis">{cur ? artistNames(cur) : ""}</div>
       </div>
