@@ -400,6 +400,10 @@ pub fn run() {
 
             // OS media controls (media keys, flyout).
             if let Some(win) = app.get_webview_window("main") {
+                // Set the icon explicitly: without WM_SETICON the taskbar shows Windows' cached exe icon.
+                if let Some(icon) = app.default_window_icon() {
+                    let _ = win.set_icon(icon.clone());
+                }
                 if let Ok(hwnd) = win.hwnd() {
                     let c = ctl.clone();
                     if let Some(tx) = media::spawn(hwnd.0 as usize, move |a| match a {
