@@ -1,4 +1,5 @@
 mod audio;
+mod catalog;
 mod controller;
 mod lyrics;
 mod media;
@@ -129,8 +130,70 @@ async fn account(st: State<'_, AppState>) -> R<Option<Account>> {
 // ---- catalog ----------------------------------------------------------------
 
 #[tauri::command]
-async fn home(st: State<'_, AppState>) -> R<Page> {
-    st.yt.browse("FEmusic_home").await.map_err(e)
+async fn home(st: State<'_, AppState>, params: Option<String>) -> R<Page> {
+    catalog::home(&st.yt, params.as_deref()).await.map_err(e)
+}
+
+#[tauri::command]
+async fn discover(st: State<'_, AppState>) -> R<Page> {
+    catalog::discover(&st.yt).await.map_err(e)
+}
+
+#[tauri::command]
+async fn my_playlists(st: State<'_, AppState>) -> R<Vec<Item>> {
+    catalog::my_playlists(&st.yt).await.map_err(e)
+}
+
+#[tauri::command]
+async fn create_playlist(st: State<'_, AppState>, title: String, video_ids: Vec<String>) -> R<String> {
+    catalog::create_playlist(&st.yt, &title, &video_ids).await.map_err(e)
+}
+
+#[tauri::command]
+async fn add_to_playlist(st: State<'_, AppState>, playlist_id: String, video_ids: Vec<String>) -> R<()> {
+    catalog::add_to_playlist(&st.yt, &playlist_id, &video_ids).await.map_err(e)
+}
+
+// ---- streaming / downloads / settings (owned by the playback engine) --------
+
+/// Resolve the stream for `id` ahead of time (hover / queued next).
+#[tauri::command]
+fn prewarm(st: State<AppState>, id: String) {
+    let _ = (st, id);
+}
+
+/// Extend the up-next queue (radio continuation) when the user scrolls down.
+#[tauri::command]
+fn queue_more(st: State<AppState>) {
+    let _ = st;
+}
+
+/// Save these songs for offline. Progress arrives as "download" events (DownloadEvt).
+#[tauri::command]
+fn download(st: State<AppState>, items: Vec<Item>) {
+    let _ = (st, items);
+}
+
+#[tauri::command]
+fn downloads(st: State<AppState>) -> Vec<Item> {
+    let _ = st;
+    vec![]
+}
+
+#[tauri::command]
+fn remove_download(st: State<AppState>, id: String) {
+    let _ = (st, id);
+}
+
+#[tauri::command]
+fn get_settings(st: State<AppState>) -> Settings {
+    let _ = st;
+    Settings::default()
+}
+
+#[tauri::command]
+fn set_settings(app: AppHandle, st: State<AppState>, s: Settings) {
+    let _ = (app, st, s);
 }
 
 #[tauri::command]
@@ -335,7 +398,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             login, set_cookie, logout, account, home, search, browse, more, get_lyrics, get_palette, player_state, play,
-            play_playlist, toggle, next, prev, seek, volume, jump, remove, move_item, enqueue, set_repeat, shuffle
+            play_playlist, toggle, next, prev, seek, volume, jump, remove, move_item, enqueue, set_repeat, shuffle,
+            discover, my_playlists, create_playlist, add_to_playlist,
+            prewarm, queue_more, download, downloads, remove_download, get_settings, set_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

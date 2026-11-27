@@ -1,6 +1,23 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type Kind = "song" | "video" | "album" | "playlist" | "artist" | "unknown";
+/** "category" = mood/genre tile; its id is `browseId` or `browseId|params`, open with browse. */
+export type Kind = "song" | "video" | "album" | "playlist" | "artist" | "category" | "unknown";
+
+export interface Chip {
+  title: string;
+  params: string;
+}
+
+export interface Settings {
+  globalHotkeys: boolean;
+  inAppShortcuts: boolean;
+}
+
+export interface DownloadEvt {
+  id: string;
+  state: "queued" | "downloading" | "done" | "failed" | "removed";
+  error: string | null;
+}
 
 export interface Link {
   name: string;
@@ -39,6 +56,7 @@ export interface Page {
   header: Header | null;
   shelves: Shelf[];
   continuation: string | null;
+  chips: Chip[];
 }
 
 export type Repeat = "off" | "all" | "one";
@@ -74,7 +92,21 @@ export interface Account {
 }
 
 export const api = {
-  home: () => invoke<Page>("home"),
+  home: (params?: string) => invoke<Page>("home", { params: params ?? null }),
+  discover: () => invoke<Page>("discover"),
+  myPlaylists: () => invoke<Item[]>("my_playlists"),
+  createPlaylist: (title: string, videoIds: string[]) => invoke<string>("create_playlist", { title, videoIds }),
+  addToPlaylist: (playlistId: string, videoIds: string[]) => invoke<void>("add_to_playlist", { playlistId, videoIds }),
+  /** Resolve a song's stream ahead of time (hover). Fire-and-forget. */
+  prewarm: (id: string) => invoke<void>("prewarm", { id }),
+  /** Load more up-next (radio) when scrolling down the queue. */
+  queueMore: () => invoke<void>("queue_more"),
+  /** Save for offline; progress via the "download" event (DownloadEvt). */
+  download: (items: Item[]) => invoke<void>("download", { items }),
+  downloads: () => invoke<Item[]>("downloads"),
+  removeDownload: (id: string) => invoke<void>("remove_download", { id }),
+  getSettings: () => invoke<Settings>("get_settings"),
+  setSettings: (s: Settings) => invoke<void>("set_settings", { s }),
   search: (q: string) => invoke<Page>("search", { q }),
   browse: (id: string) => invoke<Page>("browse", { id }),
   more: (token: string) => invoke<Page>("more", { token }),

@@ -8,6 +8,8 @@ pub enum Kind {
     Album,
     Playlist,
     Artist,
+    /// Mood/genre tile. `id` is `browseId` or `browseId|params`; open it with `browse`.
+    Category,
     #[default]
     Unknown,
 }
@@ -69,6 +71,35 @@ pub struct Page {
     pub header: Option<Header>,
     pub shelves: Vec<Shelf>,
     pub continuation: Option<String>,
+    /// Home mood chips ("Energize", "Relax", ...). Pass `params` to `home`.
+    pub chips: Vec<Chip>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Chip {
+    pub title: String,
+    pub params: String,
+}
+
+/// Persisted user settings (settings.json in the app data dir).
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    /// Ctrl+Alt+Space / Ctrl+Alt+Left/Right system-wide. Off by default.
+    pub global_hotkeys: bool,
+    /// Space, Ctrl+K, Ctrl+L, Shift+arrows inside the app. Off by default.
+    pub in_app_shortcuts: bool,
+}
+
+/// Progress of a user-requested offline download.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadEvt {
+    pub id: String,
+    /// "queued" | "downloading" | "done" | "failed" | "removed"
+    pub state: String,
+    pub error: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

@@ -21,6 +21,8 @@
   import Search from "$lib/pages/Search.svelte";
   import Library from "$lib/pages/Library.svelte";
   import Browse from "$lib/pages/Browse.svelte";
+  import Discover from "$lib/pages/Discover.svelte";
+  import SettingsPage from "$lib/pages/Settings.svelte";
 
   let main = $state<HTMLElement>();
   let cookieOpen = $state(false);
@@ -134,6 +136,10 @@
           <div class="page" in:rise={{ x: nav.dir * 24, y: 0, preset: "smooth" }} out:sink={{ duration: 120, y: 0 }}>
             {#if nav.route.name === "home"}
               <Home />
+            {:else if nav.route.name === "discover"}
+              <Discover />
+            {:else if nav.route.name === "settings"}
+              <SettingsPage />
             {:else if nav.route.name === "search"}
               <Search q={nav.route.q} />
             {:else if nav.route.name === "library"}

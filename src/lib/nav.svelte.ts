@@ -3,6 +3,8 @@ import { player } from "./player.svelte";
 
 export type Route =
   | { name: "home" }
+  | { name: "discover" }
+  | { name: "settings" }
   | { name: "search"; q?: string }
   | { name: "library"; tab?: string }
   | { name: "browse"; id: string; hint?: Item };

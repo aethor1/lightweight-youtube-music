@@ -1,4 +1,4 @@
-//! Minimal InnerTube (YouTube Music internal API) client.
+﻿//! Minimal InnerTube (YouTube Music internal API) client.
 
 use crate::{models::*, parse};
 use anyhow::{anyhow, Context, Result};
@@ -60,7 +60,7 @@ impl Yt {
         self.auth.read().is_some()
     }
 
-    fn context(&self) -> Value {
+    pub fn context(&self) -> Value {
         let ver = format!("1.{}.01.00", chrono::Utc::now().format("%Y%m%d"));
         let mut c = json!({ "client": { "clientName": "WEB_REMIX", "clientVersion": ver, "hl": "en", "gl": "US" }, "user": {} });
         // Continuations (e.g. more home shelves) are tied to a visitor id.
@@ -70,7 +70,7 @@ impl Yt {
         c
     }
 
-    async fn post(&self, endpoint: &str, mut body: Value, query: &str) -> Result<Value> {
+    pub async fn post(&self, endpoint: &str, mut body: Value, query: &str) -> Result<Value> {
         body["context"] = self.context();
         let url = format!("{ORIGIN}/youtubei/v1/{endpoint}?prettyPrint=false{query}");
         let mut req = self

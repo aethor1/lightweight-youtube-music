@@ -462,7 +462,7 @@ pub fn page(v: &Value) -> Page {
     }
     let had_shelves = !w.shelves.is_empty();
     w.group_loose();
-    let mut p = Page { header: header(v), continuation: None, shelves: vec![] };
+    let mut p = Page { header: header(v), ..Default::default() };
     if let Some(top) = w.top.take() {
         p.shelves.push(top);
     }
