@@ -22,6 +22,8 @@ pub struct Lyrics {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LrcRecord {
+    #[serde(default)]
+    track_name: String,
     duration: Option<f64>,
     instrumental: Option<bool>,
     plain_lyrics: Option<String>,
@@ -90,14 +92,42 @@ fn to_lyrics(r: LrcRecord) -> Option<Lyrics> {
     Some(Lyrics { synced, plain: r.plain_lyrics, instrumental: false, source: "LRCLIB".into() })
 }
 
-async fn lrclib(http: &reqwest::Client, item: &Item) -> Result<Option<Lyrics>> {
+/// Synced lyrics are only trusted within this many seconds of the real track length: a
+/// different master, edit or tempo drifts further off the longer the song plays.
+const MAX_DRIFT: f64 = 3.0;
+const VARIANTS: [&str; 10] = ["sped up", "speed up", "slowed", "nightcore", "reverb", "remix", "live", "acoustic", "karaoke", "instrumental"];
+
+/// Best LRCLIB record for a track `dur` seconds long (0 = unknown) titled `title`.
+fn pick(recs: Vec<LrcRecord>, dur: f64, title: &str) -> Option<Lyrics> {
+    let title = title.to_lowercase();
+    let mut recs: Vec<LrcRecord> = recs
+        .into_iter()
+        // Drop "sped up"/"live"/... versions unless this song is that version.
+        .filter(|r| {
+            let n = r.track_name.to_lowercase();
+            !VARIANTS.iter().any(|v| n.contains(v) && !title.contains(v))
+        })
+        .collect();
+    let off = |r: &LrcRecord| if dur > 0.0 { (r.duration.unwrap_or(f64::MAX) - dur).abs() } else { 0.0 };
+    recs.sort_by(|a, b| off(a).total_cmp(&off(b)));
+    let synced = recs.iter().position(|r| r.synced_lyrics.is_some() && off(r) <= MAX_DRIFT);
+    match synced {
+        Some(i) => to_lyrics(recs.swap_remove(i)),
+        // No close-enough synced version: plain text beats lyrics that drift out of time.
+        None => recs.into_iter().find_map(|mut r| {
+            r.synced_lyrics = None;
+            to_lyrics(r)
+        }),
+    }
+}
+
+async fn lrclib(http: &reqwest::Client, item: &Item, dur: f64) -> Result<Option<Lyrics>> {
     let title = clean_title(&item.title);
     let artist = item.artists.first().map(|a| a.name.clone()).unwrap_or_default();
-    let dur = item.duration.unwrap_or(0);
 
-    // 1) exact lookup (artist + title + duration)
-    if dur > 0 {
-        let mut q = vec![("artist_name", artist.clone()), ("track_name", title.clone()), ("duration", dur.to_string())];
+    // 1) exact lookup (artist + title + duration; LRCLIB matches within ±2 s)
+    if dur > 0.0 {
+        let mut q = vec![("artist_name", artist.clone()), ("track_name", title.clone()), ("duration", (dur.round() as u64).to_string())];
         if let Some(a) = &item.album {
             q.push(("album_name", a.name.clone()));
         }
@@ -128,18 +158,12 @@ async fn lrclib(http: &reqwest::Client, item: &Item) -> Result<Option<Lyrics>> {
             .await?;
         recs = res.json().await.unwrap_or_default();
     }
-    let d = dur as f64;
-    let score = |r: &LrcRecord| {
-        let dd = if d > 0.0 { (r.duration.unwrap_or(0.0) - d).abs() } else { 0.0 };
-        (if r.synced_lyrics.is_some() { 0.0 } else { 1000.0 }) + dd
-    };
-    recs.retain(|r| d == 0.0 || (r.duration.unwrap_or(0.0) - d).abs() < 8.0);
-    recs.sort_by(|a, b| score(a).total_cmp(&score(b)));
-    Ok(recs.into_iter().find_map(to_lyrics))
+    Ok(pick(recs, dur, &item.title))
 }
 
-pub async fn fetch(yt: &Yt, item: &Item) -> Lyrics {
-    let lrc = lrclib(yt.http(), item).await.ok().flatten();
+/// `dur`: the real track length in seconds (0 if unknown).
+pub async fn fetch(yt: &Yt, item: &Item, dur: f64) -> Lyrics {
+    let lrc = lrclib(yt.http(), item, dur).await.ok().flatten();
     if let Some(l) = &lrc {
         if l.synced.is_some() || l.instrumental {
             return l.clone();
@@ -160,6 +184,27 @@ mod tests {
         assert_eq!(l.len(), 3);
         assert_eq!(l[0].text, "World");
         assert!((l[1].t - 12.5).abs() < 1e-6);
+    }
+    fn rec(name: &str, dur: f64, synced: bool) -> LrcRecord {
+        LrcRecord {
+            track_name: name.into(),
+            duration: Some(dur),
+            instrumental: None,
+            plain_lyrics: Some("words".into()),
+            synced_lyrics: synced.then(|| "[00:01.00]words".into()),
+        }
+    }
+    #[test]
+    fn picks_matching_version() {
+        // Sped-up version listed first, a 6 s-off edit, then the real one.
+        let recs = vec![rec("Song (sped up)", 200.0, true), rec("Song", 246.0, true), rec("Song", 240.5, true)];
+        let l = pick(recs, 240.4, "Song").unwrap();
+        assert!(l.synced.is_some());
+        // Nothing within 3 s: never show drifting synced lyrics, fall back to plain text.
+        let l = pick(vec![rec("Song", 246.0, true)], 240.4, "Song").unwrap();
+        assert!(l.synced.is_none() && l.plain.is_some());
+        // A variant is fine when the song itself is that variant.
+        assert!(pick(vec![rec("Song (sped up)", 200.0, true)], 200.0, "Song (Sped Up)").unwrap().synced.is_some());
     }
     #[test]
     fn titles() {

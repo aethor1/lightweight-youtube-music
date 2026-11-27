@@ -90,6 +90,8 @@ pub struct Controller {
     extending: AtomicBool,
     /// Bumped per seek so only the newest prepared seek is applied.
     seek_serial: Arc<AtomicU64>,
+    /// Serial of a seek still being prepared (0 = none); position reports wait for it.
+    seek_pending: Arc<AtomicU64>,
     pub media: OnceLock<Sender<media::Upd>>,
 }
 
@@ -131,6 +133,7 @@ impl Controller {
             next_up: Mutex::new(None),
             extending: AtomicBool::new(false),
             seek_serial: Arc::new(AtomicU64::new(0)),
+            seek_pending: Arc::new(AtomicU64::new(0)),
             media: OnceLock::new(),
         });
         let _ = ctl.audio.send(audio::Cmd::Volume(0.8));
@@ -188,6 +191,28 @@ impl Controller {
         Some((it, st.pos, st.dur, st.playing && !st.loading, st.pos_at))
     }
 
+    /// Real length of a track in seconds: the decoder's for the playing song, else the
+    /// stream's reported length (cached by prewarm). Home/Discover items carry none.
+    pub async fn duration_of(&self, id: &str) -> f64 {
+        {
+            let st = self.st.lock();
+            if st.dur > 0.0 && st.index.and_then(|i| st.queue.get(i)).is_some_and(|it| it.id == id) {
+                return st.dur;
+            }
+        }
+        if let Some(p) = self.dl.path(id) {
+            return tauri::async_runtime::spawn_blocking(move || {
+                use rodio::Source;
+                std::fs::File::open(p).ok().and_then(|f| rodio::Decoder::try_from(f).ok()).and_then(|d| d.total_duration())
+            })
+            .await
+            .ok()
+            .flatten()
+            .map_or(0.0, |d| d.as_secs_f64());
+        }
+        self.res.head(id).await.map_or(0.0, |s| s.dur)
+    }
+
     fn current(&self) -> Option<Item> {
         let st = self.st.lock();
         st.index.and_then(|i| st.queue.get(i).cloned())
@@ -228,6 +253,7 @@ impl Controller {
             (st.token, item)
         };
         self.stop_stream();
+        self.seek_pending.store(0, Ordering::SeqCst);
         let _ = self.audio.send(audio::Cmd::Stop);
         self.emit();
         self.push_media_meta();
@@ -343,6 +369,13 @@ impl Controller {
                 if st.loading {
                     return;
                 }
+                // A stream seek is in flight: drop reports until one lands near its target.
+                if self.seek_pending.load(Ordering::SeqCst) != 0 {
+                    if (pos - st.pos).abs() > 1.5 {
+                        return;
+                    }
+                    self.seek_pending.store(0, Ordering::SeqCst);
+                }
                 st.pos = pos;
                 st.pos_at = chrono::Utc::now().timestamp_millis();
                 if dur > 0.0 {
@@ -361,9 +394,14 @@ impl Controller {
                     st.loading = false;
                     if dur > 0.0 {
                         st.dur = dur;
+                        // Home/Discover items arrive without a length; fill in the real one.
+                        if let Some(it) = st.index.and_then(|i| st.queue.get_mut(i)) {
+                            it.duration.get_or_insert(dur.round() as u32);
+                        }
                     }
                 }
                 self.emit();
+                self.push_media_meta();
                 self.prefetch_next();
             }
             audio::Evt::Ended { token } => {
@@ -588,6 +626,7 @@ impl Controller {
         let token = {
             let mut st = self.st.lock();
             st.pos = s;
+            st.pos_at = chrono::Utc::now().timestamp_millis();
             st.token
         };
         self.push_media_state();
@@ -598,17 +637,32 @@ impl Controller {
             return;
         };
         let serial = self.seek_serial.fetch_add(1, Ordering::SeqCst) + 1;
+        // Until the new source is in, the old one keeps reporting its position; hide that so
+        // the UI (lyrics) doesn't snap back to the pre-seek line.
+        self.seek_pending.store(serial, Ordering::SeqCst);
         let audio = self.audio.clone();
         let latest = self.seek_serial.clone();
+        let pending = self.seek_pending.clone();
         tauri::async_runtime::spawn_blocking(move || {
             use rodio::Source;
+            // On failure, stop holding position reports. On success the Pos handler releases
+            // the hold once a report lands near the target (stale ones may still be queued).
+            struct Fail(Arc<AtomicU64>, u64, bool);
+            impl Drop for Fail {
+                fn drop(&mut self) {
+                    if !self.2 {
+                        let _ = self.0.compare_exchange(self.1, 0, Ordering::SeqCst, Ordering::SeqCst);
+                    }
+                }
+            }
+            let mut guard = Fail(pending, serial, false);
             let Ok(mut src) = StreamSource::new(stream) else { return };
             if s > 0.0 && src.try_seek(std::time::Duration::from_secs_f64(s)).is_err() {
                 return;
             }
             // A newer seek superseded this one.
             if latest.load(Ordering::SeqCst) == serial {
-                let _ = audio.send(audio::Cmd::Replace { src: Box::new(src), token, at: s });
+                guard.2 = audio.send(audio::Cmd::Replace { src: Box::new(src), token, at: s }).is_ok();
             }
         });
     }

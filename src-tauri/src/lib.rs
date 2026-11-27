@@ -274,7 +274,11 @@ async fn lyrics_for(st: &AppState, item: &Item) -> lyrics::Lyrics {
     if let Some(l) = st.lyrics.lock().get(&item.id).cloned() {
         return l;
     }
-    let l = lyrics::fetch(&st.yt, item).await;
+    let dur = match item.duration {
+        Some(d) if d > 0 => d as f64,
+        _ => st.ctl.duration_of(&item.id).await,
+    };
+    let l = lyrics::fetch(&st.yt, item, dur).await;
     st.lyrics.lock().insert(item.id.clone(), l.clone());
     l
 }
@@ -366,6 +370,9 @@ pub fn run() {
         unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
     }
     tauri::Builder::default()
+        // Must be first: a second launch (Start menu, dockbar, autostart) focuses this
+        // instance instead of starting another player.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
         .plugin(
@@ -512,6 +519,35 @@ mod live {
         let mut src = tokio::task::spawn_blocking(move || stream::StreamSource::new(s2)).await.unwrap().unwrap();
         assert!(src.next().is_some());
         (s, src, open, t.elapsed().as_millis())
+    }
+
+    /// Clock check: decoded audio length vs. the real track length, as the player counts it.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn decoded_length() {
+        let y = Arc::new(yt::Yt::new());
+        let bin = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/debug");
+        let r = Arc::new(resolver::Resolver::new(y.clone(), bin, std::env::temp_dir().join("music-e2e")));
+        for id in ["krYY1inL06M", "5NV6Rdv1a3I"] {
+            let s = stream::Stream::open(r.clone(), id.to_string(), true).await.unwrap();
+            s.activate();
+            let s2 = s.clone();
+            let (n, rate, ch, pos, total) = tokio::task::spawn_blocking(move || {
+                let src = stream::StreamSource::new(s2).unwrap();
+                let (rate, ch, total) = (src.sample_rate(), src.channels(), src.total_duration());
+                let mut tp = src.track_position();
+                let mut n = 0u64;
+                while tp.next().is_some() {
+                    n += 1;
+                }
+                (n, rate, ch, tp.get_pos(), total)
+            })
+            .await
+            .unwrap();
+            let secs = n as f64 / (rate.get() as f64 * ch.get() as f64);
+            eprintln!("{id}: {rate}Hz x{ch}  decoded {secs:.2}s  track_position {:.2}s  reported total {:?}", pos.as_secs_f64(), total);
+            s.cancel();
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

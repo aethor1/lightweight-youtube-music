@@ -4,7 +4,7 @@ A lightweight YouTube Music desktop client for Windows, built in Rust + Tauri. I
 
 ## Download
 
-**[Download Music for Windows (x64)](https://github.com/aethor1/lightweight-youtube-music/releases/latest/download/Music_0.3.1_x64-setup.exe)**
+**[Download Music for Windows (x64)](https://github.com/aethor1/lightweight-youtube-music/releases/latest/download/Music_0.3.2_x64-setup.exe)**
 
 Run the installer, then pin Music from the Start menu. The installer isn't code-signed, so Windows SmartScreen may warn you. Click **More info → Run anyway**.
 
