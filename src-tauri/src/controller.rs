@@ -716,6 +716,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn trim_preserves_queue_at_or_below_history_limit() {
+        for index in [0, 49, 50] {
+            let mut st = State {
+                queue: (0..60).map(|n| Item { id: format!("v{n}"), ..Default::default() }).collect(),
+                index: Some(index),
+                base: 10,
+                ..Default::default()
+            };
+            let before: Vec<_> = st.queue.iter().map(|it| it.id.clone()).collect();
+            trim_played(&mut st);
+            assert_eq!(st.queue.iter().map(|it| it.id.clone()).collect::<Vec<_>>(), before);
+            assert_eq!(st.index, Some(index));
+            assert_eq!(st.base, 10);
+        }
+    }
+
+    #[test]
+    fn trim_without_current_item_preserves_queue() {
+        let mut st = State {
+            queue: (0..120).map(|n| Item { id: format!("v{n}"), ..Default::default() }).collect(),
+            base: 70,
+            ..Default::default()
+        };
+        trim_played(&mut st);
+        assert_eq!(st.queue.iter().map(|it| it.id.clone()).collect::<Vec<_>>(),
+            (0..120).map(|n| format!("v{n}")).collect::<Vec<_>>());
+        assert_eq!(st.index, None);
+        assert_eq!(st.base, 70);
+    }
+
+    #[test]
+    fn trim_caps_history_preserves_upcoming_items_and_is_idempotent() {
+        let mut st = State {
+            queue: (0..120).map(|n| Item { id: format!("v{n}"), ..Default::default() }).collect(),
+            index: Some(100),
+            base: 70,
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            trim_played(&mut st);
+            assert_eq!(st.index, Some(50));
+            assert_eq!(st.base, 20);
+            assert_eq!(st.queue.iter().map(|it| it.id.clone()).collect::<Vec<_>>(),
+                (50..120).map(|n| format!("v{n}")).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
     fn trim_keeps_list_start() {
         let item = |n: usize| Item { id: format!("v{n}"), ..Default::default() };
         let mut st = State { queue: (0..120).map(item).collect(), index: Some(100), base: 70, ..Default::default() };

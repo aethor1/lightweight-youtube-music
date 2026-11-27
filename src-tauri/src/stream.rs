@@ -308,3 +308,108 @@ impl Source for StreamSource {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reader(data: &[u8], total: u64) -> Reader {
+        Reader {
+            s: Arc::new(Stream {
+                id: "test".into(),
+                total,
+                dur: 0.0,
+                buf: Mutex::new(Buf {
+                    data: data.to_vec(),
+                    head: None,
+                    full: None,
+                    full_err: None,
+                    err: None,
+                }),
+                cv: Condvar::new(),
+                wake: tokio::sync::Notify::new(),
+                cancel: AtomicBool::new(false),
+                active: AtomicBool::new(false),
+                full_job: Mutex::new(None),
+            }),
+            pos: 0,
+        }
+    }
+
+    #[test]
+    fn reads_buffered_bytes_in_order_and_advances_position() {
+        let mut r = reader(b"abcdef", 6);
+        let mut out = [0; 4];
+        assert_eq!(r.read(&mut out).unwrap(), 4);
+        assert_eq!(&out, b"abcd");
+        assert_eq!(r.pos, 4);
+        assert_eq!(r.read(&mut out).unwrap(), 2);
+        assert_eq!(&out, b"efcd");
+        assert_eq!(r.pos, 6);
+        assert_eq!(r.read(&mut out).unwrap(), 0);
+    }
+
+    #[test]
+    fn read_returns_available_prefix_without_waiting_for_total() {
+        let mut r = reader(b"abc", 10);
+        let mut out = [0; 10];
+        assert_eq!(r.read(&mut out).unwrap(), 3);
+        assert_eq!(&out[..3], b"abc");
+        assert_eq!(r.pos, 3);
+    }
+
+    #[test]
+    fn empty_read_does_not_wait_or_advance() {
+        let mut r = reader(b"", 10);
+        assert_eq!(r.read(&mut []).unwrap(), 0);
+        assert_eq!(r.pos, 0);
+    }
+
+    #[test]
+    fn seek_start_end_and_current_control_next_read() {
+        let mut r = reader(b"abcdef", 6);
+        for (seek, expected, byte) in [
+            (SeekFrom::Start(2), 2, b'c'),
+            (SeekFrom::Current(1), 4, b'e'),
+            (SeekFrom::Current(-3), 2, b'c'),
+            (SeekFrom::End(-1), 5, b'f'),
+            (SeekFrom::Start(0), 0, b'a'),
+        ] {
+            assert_eq!(r.seek(seek).unwrap(), expected);
+            let mut out = [0];
+            assert_eq!(r.read(&mut out).unwrap(), 1);
+            assert_eq!(out[0], byte);
+        }
+    }
+
+    #[test]
+    fn negative_seeks_are_rejected_without_changing_position() {
+        let mut r = reader(b"abcdef", 6);
+        r.seek(SeekFrom::Start(2)).unwrap();
+        for seek in [SeekFrom::Current(-3), SeekFrom::End(-7)] {
+            assert_eq!(r.seek(seek).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(r.pos, 2);
+        }
+        let mut out = [0];
+        r.read_exact(&mut out).unwrap();
+        assert_eq!(&out, b"c");
+    }
+
+    #[test]
+    fn reads_at_or_past_total_return_zero() {
+        let mut r = reader(b"abc", 3);
+        for (seek, expected) in [
+            (SeekFrom::End(0), 3),
+            (SeekFrom::End(2), 5),
+            (SeekFrom::Current(2), 7),
+            (SeekFrom::Start(10), 10),
+        ] {
+            assert_eq!(r.seek(seek).unwrap(), expected);
+            let mut out = [42];
+            assert_eq!(r.read(&mut out).unwrap(), 0);
+            assert_eq!(out, [42]);
+            assert_eq!(r.pos, expected);
+        }
+        assert_eq!(reader(b"", 0).read(&mut [0]).unwrap(), 0);
+    }
+}
