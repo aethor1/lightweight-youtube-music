@@ -5,8 +5,11 @@
       <stop offset="1" stop-color="#e23b52"/>
     </linearGradient>
   </defs>
-  <rect x="32" y="32" width="960" height="960" rx="220" fill="url(#g)"/>
-  <g transform="translate(212 212) scale(25)" fill="#fff">
-    <path d="M9 18.5a3 3 0 1 1-2-2.83V6.6c0-.7.48-1.3 1.16-1.46l9.5-2.2A1.5 1.5 0 0 1 19.5 4.4v10.1a3 3 0 1 1-2-2.83V7.9L9 9.86v8.64Z"/>
+  <rect x="0" y="0" width="1024" height="1024" rx="232" fill="url(#g)"/>
+  <!-- Bold beamed note, sized to stay crisp down to 16px. -->
+  <g fill="#fff">
+    <path d="M392 262 L784 184 Q816 178 816 210 L816 660 L736 660 L736 330 L472 384 L472 700 L392 700 Z"/>
+    <ellipse cx="322" cy="712" rx="132" ry="104"/>
+    <ellipse cx="666" cy="662" rx="132" ry="104"/>
   </g>
 </svg>

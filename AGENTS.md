@@ -78,4 +78,8 @@ Idle on Home: ~0.03% CPU, 0% GPU, ~251 MB.
 5. **Known small issues:**
    - Seeking past ~65 s in the first ~5 s of a song waits up to ~2 s for the yt-dlp URL.
    - Un-shuffle drops radio items added while shuffled.
-6. The **dockbar** lyrics widget is written but needs dockbar rebuilt and restarted. That briefly hides the owner's taskbar, so ask first. Dockbar has no git repo.
+6. **New bolder icon** (`src-tauri/icons/app-icon.svg`, regenerated with `npm.cmd run tauri icon src-tauri/icons/app-icon.svg`; delete the generated android/ios folders). It's committed but not built or released yet. Rebuild, reinstall, and re-upload the v0.3.0 asset or cut v0.3.1.
+7. **Dockbar shows the old or blurry Music icon.**
+   - Dockbar caches icons per path in `%APPDATA%\<dockbar config>\icons_cache.json`. The user can clear it: right-click the dock and choose the "clear icon cache" item (`handleClearIconCache` in `..\dockbar\src\Dock.tsx`).
+   - It's blurry because dockbar extracts icons with `SHGetFileInfoW(SHGFI_LARGEICON)` (32 px) in `..\dockbar\src-tauri\src\commands.rs` around line 1575. Switch to a 256 px source (`SHGetImageList(SHIL_JUMBO)`, or `IShellItemImageFactory::GetImage` as `icon_from_aumid` already does) for sharp icons.
+8. The **dockbar** lyrics widget is written but needs dockbar rebuilt and restarted. That briefly hides the owner's taskbar, so ask first. Dockbar has no git repo.
