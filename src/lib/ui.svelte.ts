@@ -1,0 +1,25 @@
+import type { Account, Item } from "./api";
+
+export type Panel = "lyrics" | "queue";
+
+class Ui {
+  nowPlaying = $state(false);
+  npTab = $state<Panel>("lyrics");
+  queue = $state(false);
+  mini = $state(false);
+  account = $state<Account | null>(null);
+  loggedIn = $state(false);
+  toast = $state<{ id: number; text: string } | null>(null);
+  menu = $state<{ x: number; y: number; item: Item } | null>(null);
+
+  private tid = 0;
+  notify(text: string) {
+    const id = ++this.tid;
+    this.toast = { id, text };
+    setTimeout(() => {
+      if (this.toast?.id === id) this.toast = null;
+    }, 4200);
+  }
+}
+
+export const ui = new Ui();

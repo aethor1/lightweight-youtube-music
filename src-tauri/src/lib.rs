@@ -1,0 +1,374 @@
+mod audio;
+mod controller;
+mod lyrics;
+mod media;
+mod models;
+mod palette;
+mod parse;
+mod resolver;
+mod yt;
+
+use controller::{Controller, Repeat};
+use models::*;
+use parking_lot::Mutex;
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    webview::PageLoadEvent,
+    AppHandle, Emitter, Manager, State, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
+
+pub struct AppState {
+    yt: Arc<yt::Yt>,
+    ctl: Arc<Controller>,
+    lyrics: Mutex<HashMap<String, lyrics::Lyrics>>,
+    data_dir: PathBuf,
+}
+
+type R<T> = Result<T, String>;
+fn e<E: std::fmt::Display>(x: E) -> String {
+    x.to_string()
+}
+
+/// Upscale a googleusercontent thumbnail URL.
+pub fn big_thumb(url: &str) -> String {
+    if let Some(i) = url.rfind("=w") {
+        if url.contains("googleusercontent.com") {
+            return format!("{}=w544-h544-l90-rj", &url[..i]);
+        }
+    }
+    url.to_string()
+}
+
+// ---- auth -----------------------------------------------------------------
+
+fn auth_path(dir: &PathBuf) -> PathBuf {
+    dir.join("auth.json")
+}
+
+fn save_cookie(dir: &PathBuf, cookie: Option<&str>) {
+    let p = auth_path(dir);
+    match cookie {
+        Some(c) => {
+            let _ = std::fs::write(p, serde_json::json!({ "cookie": c }).to_string());
+        }
+        None => {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+fn load_cookie(dir: &PathBuf) -> Option<String> {
+    let s = std::fs::read_to_string(auth_path(dir)).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&s).ok()?;
+    v.get("cookie")?.as_str().map(str::to_string)
+}
+
+#[tauri::command]
+async fn login(app: AppHandle) -> R<()> {
+    if let Some(w) = app.get_webview_window("login") {
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let url = Url::parse("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F").unwrap();
+    let handle = app.clone();
+    WebviewWindowBuilder::new(&app, "login", WebviewUrl::External(url))
+        .title("Sign in")
+        .inner_size(480.0, 700.0)
+        .center()
+        .on_page_load(move |win, payload| {
+            if payload.event() != PageLoadEvent::Finished || payload.url().host_str() != Some("music.youtube.com") {
+                return;
+            }
+            let app = handle.clone();
+            // Reading cookies from a page-load handler deadlocks on WebView2; hop threads.
+            std::thread::spawn(move || {
+                let Ok(cookies) = win.cookies_for_url(Url::parse("https://music.youtube.com").unwrap()) else { return };
+                let header = cookies.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; ");
+                let st = app.state::<AppState>();
+                if st.yt.set_cookie(Some(header.clone())) {
+                    save_cookie(&st.data_dir, Some(&header));
+                    let _ = app.emit("auth", true);
+                    let _ = win.close();
+                }
+            });
+        })
+        .build()
+        .map_err(e)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn set_cookie(app: AppHandle, st: State<AppState>, cookie: String) -> bool {
+    let ok = st.yt.set_cookie(Some(cookie.trim().to_string()));
+    if ok {
+        save_cookie(&st.data_dir, Some(cookie.trim()));
+        let _ = app.emit("auth", true);
+    }
+    ok
+}
+
+#[tauri::command]
+fn logout(app: AppHandle, st: State<AppState>) {
+    st.yt.set_cookie(None);
+    save_cookie(&st.data_dir, None);
+    // Clear the webview's Google session too, so the next login is a fresh one.
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.clear_all_browsing_data();
+    }
+    let _ = app.emit("auth", false);
+}
+
+#[tauri::command]
+async fn account(st: State<'_, AppState>) -> R<Option<Account>> {
+    st.yt.account().await.map_err(e)
+}
+
+// ---- catalog ----------------------------------------------------------------
+
+#[tauri::command]
+async fn home(st: State<'_, AppState>) -> R<Page> {
+    st.yt.browse("FEmusic_home").await.map_err(e)
+}
+
+#[tauri::command]
+async fn search(st: State<'_, AppState>, q: String) -> R<Page> {
+    st.yt.search(&q).await.map_err(e)
+}
+
+#[tauri::command]
+async fn browse(st: State<'_, AppState>, id: String) -> R<Page> {
+    st.yt.browse(&id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn more(st: State<'_, AppState>, token: String) -> R<Page> {
+    st.yt.more(&token).await.map_err(e)
+}
+
+#[tauri::command]
+async fn get_lyrics(st: State<'_, AppState>, item: Item) -> R<lyrics::Lyrics> {
+    if let Some(l) = st.lyrics.lock().get(&item.id).cloned() {
+        return Ok(l);
+    }
+    let l = lyrics::fetch(&st.yt, &item).await;
+    st.lyrics.lock().insert(item.id.clone(), l.clone());
+    Ok(l)
+}
+
+#[tauri::command]
+async fn get_palette(st: State<'_, AppState>, url: String) -> R<Vec<[u8; 3]>> {
+    let small = url.rfind("=w").filter(|_| url.contains("googleusercontent")).map(|i| format!("{}=w120-h120-l90-rj", &url[..i])).unwrap_or(url);
+    palette::extract(st.yt.http(), &small).await.map_err(e)
+}
+
+// ---- player -------------------------------------------------------------------
+
+#[tauri::command]
+fn player_state(st: State<AppState>) -> controller::Snapshot {
+    st.ctl.state()
+}
+#[tauri::command]
+fn play(st: State<AppState>, items: Vec<Item>, index: usize, radio: bool) {
+    st.ctl.play_items(items, index, radio)
+}
+#[tauri::command]
+async fn play_playlist(st: State<'_, AppState>, id: String, shuffle: bool) -> R<()> {
+    st.ctl.play_playlist(id, shuffle).await.map_err(e)
+}
+#[tauri::command]
+fn toggle(st: State<AppState>) {
+    st.ctl.toggle()
+}
+#[tauri::command]
+fn next(st: State<AppState>) {
+    st.ctl.next()
+}
+#[tauri::command]
+fn prev(st: State<AppState>) {
+    st.ctl.prev()
+}
+#[tauri::command]
+fn seek(st: State<AppState>, s: f64) {
+    st.ctl.seek(s)
+}
+#[tauri::command]
+fn volume(st: State<AppState>, v: f32) {
+    st.ctl.set_volume(v)
+}
+#[tauri::command]
+fn jump(st: State<AppState>, i: usize) {
+    st.ctl.jump(i)
+}
+#[tauri::command]
+fn remove(st: State<AppState>, i: usize) {
+    st.ctl.remove(i)
+}
+#[tauri::command]
+fn move_item(st: State<AppState>, from: usize, to: usize) {
+    st.ctl.move_item(from, to)
+}
+#[tauri::command]
+fn enqueue(st: State<AppState>, items: Vec<Item>, next: bool) {
+    st.ctl.enqueue(items, next)
+}
+#[tauri::command]
+fn set_repeat(st: State<AppState>, r: Repeat) {
+    st.ctl.set_repeat(r)
+}
+#[tauri::command]
+fn shuffle(st: State<AppState>) {
+    st.ctl.toggle_shuffle()
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let toggle_sc = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Space);
+    let next_sc = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::ArrowRight);
+    let prev_sc = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::ArrowLeft);
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_shortcuts([toggle_sc, next_sc, prev_sc])
+                .expect("shortcuts")
+                .with_handler(move |app, sc, ev| {
+                    if ev.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    let ctl = app.state::<AppState>().ctl.clone();
+                    if sc == &toggle_sc {
+                        ctl.toggle()
+                    } else if sc == &next_sc {
+                        ctl.next()
+                    } else if sc == &prev_sc {
+                        ctl.prev()
+                    }
+                })
+                .build(),
+        )
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let data_dir = app.path().app_local_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            let cache = app.path().app_cache_dir()?.join("audio");
+            let bin_dir = std::env::current_exe()?.parent().unwrap().to_path_buf();
+
+            let yt = Arc::new(yt::Yt::new());
+            yt.set_cookie(load_cookie(&data_dir));
+            let resolver = Arc::new(resolver::Resolver::new(bin_dir, data_dir.clone(), cache));
+            {
+                let r = resolver.clone();
+                tauri::async_runtime::spawn(async move { r.maintain().await });
+            }
+            let ctl = Controller::new(handle.clone(), yt.clone(), resolver);
+
+            // OS media controls (media keys, flyout).
+            if let Some(win) = app.get_webview_window("main") {
+                if let Ok(hwnd) = win.hwnd() {
+                    let c = ctl.clone();
+                    if let Some(tx) = media::spawn(hwnd.0 as usize, move |a| match a {
+                        media::Action::Play => c.set_playing(true),
+                        media::Action::Pause => c.set_playing(false),
+                        media::Action::Toggle => c.toggle(),
+                        media::Action::Next => c.next(),
+                        media::Action::Prev => c.prev(),
+                        media::Action::Seek(s) => c.seek(s),
+                    }) {
+                        let _ = ctl.media.set(tx);
+                    }
+                }
+            }
+
+            // Tray
+            let toggle_i = MenuItem::with_id(app, "toggle", "Play / Pause", true, None::<&str>)?;
+            let next_i = MenuItem::with_id(app, "next", "Next", true, None::<&str>)?;
+            let prev_i = MenuItem::with_id(app, "prev", "Previous", true, None::<&str>)?;
+            let show_i = MenuItem::with_id(app, "show", "Show Music", true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&toggle_i, &next_i, &prev_i, &sep, &show_i, &quit_i])?;
+            TrayIconBuilder::with_id("tray")
+                .icon(app.default_window_icon().unwrap().clone())
+                .tooltip("Music")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, ev| {
+                    let ctl = app.state::<AppState>().ctl.clone();
+                    match ev.id.as_ref() {
+                        "toggle" => ctl.toggle(),
+                        "next" => ctl.next(),
+                        "prev" => ctl.prev(),
+                        "show" => show_main(app),
+                        "quit" => app.exit(0),
+                        _ => {}
+                    }
+                })
+                .on_tray_icon_event(|tray, ev| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+                        show_main(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+
+            app.manage(AppState { yt, ctl, lyrics: Mutex::new(HashMap::new()), data_dir });
+            Ok(())
+        })
+        .on_window_event(|win, ev| {
+            if let WindowEvent::CloseRequested { api, .. } = ev {
+                if win.label() == "main" {
+                    api.prevent_close();
+                    let _ = win.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            login, set_cookie, logout, account, home, search, browse, more, get_lyrics, get_palette, player_state, play,
+            play_playlist, toggle, next, prev, seek, volume, jump, remove, move_item, enqueue, set_repeat, shuffle
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+    #[tokio::test]
+    #[ignore]
+    async fn end_to_end() {
+        let y = yt::Yt::new();
+        let s = y.search("get lucky daft punk").await.unwrap();
+        let song = s.shelves.iter().flat_map(|s| &s.items).find(|i| i.kind == Kind::Song).unwrap().clone();
+        eprintln!("song: {} {} {:?}", song.title, song.id, song.duration);
+        let radio = y.radio(&song.id).await.unwrap();
+        eprintln!("radio: {}", radio.len());
+        let home = y.browse("FEmusic_home").await.unwrap();
+        eprintln!("home shelves: {}", home.shelves.len());
+        if let Some(t) = &home.continuation { eprintln!("home more: {}", y.more(t).await.unwrap().shelves.len()); }
+        let mut it = song.clone();
+        if it.duration.is_none() { it.duration = radio[0].duration; }
+        let l = lyrics::fetch(&y, &it).await;
+        eprintln!("lyrics: synced={:?} plain={} src={}", l.synced.as_ref().map(|v| v.len()), l.plain.is_some(), l.source);
+        let bin = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/debug");
+        let tmp = std::env::temp_dir().join("music-e2e");
+        let r = resolver::Resolver::new(bin, tmp.clone(), tmp.join("cache"));
+        let p = r.get(&song.id).await.unwrap();
+        eprintln!("audio: {} bytes", std::fs::metadata(&p).unwrap().len());
+        let d = rodio::Decoder::try_from(std::fs::File::open(&p).unwrap()).unwrap();
+        use rodio::Source;
+        eprintln!("decoded: {:?} {}Hz", d.total_duration(), d.sample_rate());
+        let pal = palette::extract(y.http(), &big_thumb(song.thumb.as_deref().unwrap())).await.unwrap();
+        eprintln!("palette: {:?}", pal);
+    }
+}

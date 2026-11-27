@@ -1,0 +1,144 @@
+<script lang="ts">
+  import { ListMusic, MicVocal, PictureInPicture2 } from "@lucide/svelte";
+  import { player } from "$lib/player.svelte";
+  import { rise } from "$lib/spring";
+  import { ui } from "$lib/ui.svelte";
+  import Art from "./Art.svelte";
+  import Artists from "./Artists.svelte";
+  import Controls from "./Controls.svelte";
+  import Scrubber from "./Scrubber.svelte";
+  import Volume from "./Volume.svelte";
+
+  let { onMini }: { onMini: () => void } = $props();
+  const cur = $derived(player.current);
+
+  function openNp(tab: "lyrics" | "queue" = "lyrics") {
+    if (!cur) return;
+    ui.npTab = tab;
+    ui.nowPlaying = true;
+  }
+</script>
+
+<footer class="bar">
+  <div class="left">
+    {#if cur}
+      <button class="art" class:hidden={ui.nowPlaying} onclick={() => openNp()} aria-label="Open now playing">
+        <Art src={cur.thumb} size={160} radius={8} id="bar-art" />
+        <span class="expand"></span>
+      </button>
+      {#key cur.id}
+        <div class="meta" in:rise|global={{ y: 8, preset: "snappy" }}>
+          <button class="title ellipsis" onclick={() => openNp()}>{cur.title}</button>
+          <div class="sub ellipsis"><Artists artists={cur.artists} fallback={cur.subtitle} /></div>
+        </div>
+      {/key}
+    {/if}
+  </div>
+
+  <div class="center">
+    <Controls />
+    <Scrubber />
+  </div>
+
+  <div class="right">
+    <button class="icon press" class:on={ui.nowPlaying && ui.npTab === "lyrics"} onclick={() => (ui.nowPlaying && ui.npTab === "lyrics" ? (ui.nowPlaying = false) : openNp("lyrics"))} title="Lyrics">
+      <MicVocal size={18} />
+    </button>
+    <button class="icon press" class:on={ui.queue} onclick={() => (ui.queue = !ui.queue)} title="Queue">
+      <ListMusic size={18} />
+    </button>
+    <Volume />
+    <button class="icon press" onclick={onMini} title="Mini player">
+      <PictureInPicture2 size={18} />
+    </button>
+  </div>
+</footer>
+
+<style>
+  .bar {
+    position: relative;
+    z-index: 60;
+    height: var(--playerbar);
+    display: grid;
+    grid-template-columns: minmax(200px, 1fr) minmax(380px, 1.4fr) minmax(200px, 1fr);
+    align-items: center;
+    gap: 20px;
+    padding: 0 20px;
+    background: rgba(14, 14, 17, 0.72);
+    backdrop-filter: blur(30px) saturate(1.6);
+    border-top: 1px solid var(--line);
+  }
+  .left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+  }
+  .art {
+    position: relative;
+    width: 56px;
+    flex-shrink: 0;
+    border-radius: 8px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+    transition: transform var(--spring-bouncy-ms) var(--spring-bouncy);
+  }
+  .art.hidden {
+    opacity: 0;
+  }
+  .art:hover {
+    transform: scale(1.06);
+  }
+  .meta {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .title {
+    text-align: left;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .title:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .sub {
+    font-size: 12.5px;
+    color: var(--text-2);
+    margin-top: 2px;
+  }
+  .center {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    align-items: center;
+    max-width: 640px;
+    width: 100%;
+    justify-self: center;
+  }
+  .right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: var(--text-2);
+    transition:
+      color 0.2s,
+      background 0.2s,
+      transform var(--spring-bouncy-ms) var(--spring-bouncy);
+  }
+  .icon:hover {
+    color: var(--text);
+    background: var(--surface);
+  }
+  .icon.on {
+    color: var(--accent);
+  }
+</style>
