@@ -354,6 +354,17 @@ fn show_main(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Use the Start-menu shortcut's AppUserModelID, so Windows (media flyout, tray, other
+    // taskbars) can relaunch Music via shell:AppsFolder instead of a generated placeholder id.
+    #[cfg(windows)]
+    {
+        #[link(name = "shell32")]
+        unsafe extern "system" {
+            fn SetCurrentProcessExplicitAppUserModelID(id: *const u16) -> i32;
+        }
+        let id: Vec<u16> = "app.music.desktop\0".encode_utf16().collect();
+        unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))

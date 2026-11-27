@@ -220,8 +220,8 @@
     color: var(--text-2);
   }
   .home-search input:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    /* The pill's :focus-within ring is the focus indicator; no inner box. */
+    outline: none;
     border-radius: 2px;
   }
   @media (width < 900px) {
