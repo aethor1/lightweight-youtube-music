@@ -8,7 +8,9 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
+  import { Search } from "@lucide/svelte";
   import { api, type Chip, type Shelf as S } from "$lib/api";
+  import { greeting, timeBucket } from "$lib/greeting";
   import { ui } from "$lib/ui.svelte";
   import Chips from "$lib/components/Chips.svelte";
   import MyLibrary from "$lib/components/MyLibrary.svelte";
@@ -29,8 +31,21 @@
   let sentinel = $state<HTMLDivElement>();
   let serial = 0;
 
-  const hour = new Date().getHours();
-  const greet = hour < 5 ? "Late night" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const date = new Date();
+  const colors = {
+    "late-night": "#a5b4fc, #67e8f9",
+    "early-morning": "#fed7aa, #fda4af",
+    morning: "#fcd34d, #ff9b85",
+    afternoon: "#ff9b85, #f9a8d4",
+    evening: "#f0abfc, #c4b5fd",
+    night: "#c4b5fd, #93c5fd",
+  }[timeBucket(date)];
+  const greet = $derived(greeting(ui.account?.name.trim().split(/\s+/)[0] || null, date));
+
+  function openSearch(event: Event) {
+    ui.searchQ = (event.currentTarget as HTMLInputElement).value;
+    ui.searchOpen = true;
+  }
 
   const moods = $derived(
     MOODS.map((m) => chips.find((c) => c.title.trim().toLowerCase() === m)).filter((c): c is Chip => !!c),
@@ -109,7 +124,20 @@
 </script>
 
 <div class="home">
-  <h1>{greet}{ui.account?.name ? `, ${ui.account.name.split(" ")[0]}` : ""}</h1>
+  <div class="greeting-row">
+    <h1 style:--greeting-colors={colors}>{greet}</h1>
+    <label class="home-search">
+      <Search size={18} aria-hidden="true" />
+      <input
+        type="search"
+        aria-label="Search songs, albums, artists"
+        placeholder="Search songs, albums, artists"
+        value={ui.searchQ}
+        onfocus={openSearch}
+        oninput={openSearch}
+      />
+    </label>
+  </div>
   {#if err}
     <div class="err">
       <p>Couldn't reach YouTube Music.</p>
@@ -135,11 +163,75 @@
 </div>
 
 <style>
+  .greeting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    margin-bottom: 22px;
+  }
   h1 {
-    margin: 0 0 22px;
+    margin: 0;
+    min-width: 0;
+    font-family: "Bricolage Grotesque Variable", var(--font);
     font-size: 36px;
     font-weight: 800;
     letter-spacing: -0.03em;
+    background: linear-gradient(110deg, var(--greeting-colors));
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    overflow-wrap: anywhere;
+  }
+  .home-search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 0 0 360px;
+    width: 360px;
+    max-width: 100%;
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--text-2);
+  }
+  .home-search:hover {
+    background: var(--surface-hover);
+  }
+  .home-search:active {
+    background: var(--surface-active);
+  }
+  .home-search:focus-within {
+    border-color: var(--accent);
+  }
+  .home-search input {
+    min-width: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font-size: 13px;
+  }
+  .home-search input::placeholder {
+    color: var(--text-2);
+  }
+  .home-search input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+  @media (width < 900px) {
+    .greeting-row {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 14px;
+    }
+    .home-search {
+      flex-basis: auto;
+    }
   }
   .chips {
     margin-bottom: 20px;

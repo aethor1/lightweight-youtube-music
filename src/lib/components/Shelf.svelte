@@ -37,7 +37,7 @@
   });
 </script>
 
-<section class="shelf">
+<section class="shelf" oncontentvisibilityautostatechange={(e) => { if (!e.skipped) onScroll(); }}>
   {#if shelf.title}
     <header>
       <h2>{shelf.title}</h2>
@@ -71,7 +71,7 @@
         onkeydown={(e) => e.key === "Enter" && open(top)}
         oncontextmenu={(e) => (e.preventDefault(), (ui.menu = { x: e.clientX, y: e.clientY, item: top }))}
       >
-        <div class="hero-art"><Art src={top.thumb} size={400} round={top.kind === "artist"} radius={14} /></div>
+        <div class="hero-art"><Art src={top.thumb} size={224} round={top.kind === "artist"} radius={14} /></div>
         <div class="hero-title">{top.title}</div>
         <div class="hero-sub">{top.subtitle}</div>
         <button class="hero-play" onclick={(e) => (e.stopPropagation(), playItem(top))} aria-label="Play">
@@ -103,6 +103,8 @@
 
 <style>
   .shelf {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 320px;
     margin-bottom: 34px;
   }
   header {
@@ -128,9 +130,7 @@
     display: grid;
     place-items: center;
     background: var(--surface);
-    transition:
-      background 0.15s ease-out,
-      opacity 0.15s ease-out;
+    transition: opacity 150ms ease-out;
   }
   .arrows button:hover {
     background: var(--surface-active);
@@ -162,6 +162,8 @@
     display: none;
   }
   .grid .cell {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 230px;
     scroll-snap-align: start;
   }
   .grid .cell.wide {
@@ -183,6 +185,8 @@
     gap: 10px;
   }
   .tile {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 48px;
     position: relative;
     display: flex;
     align-items: center;
@@ -196,7 +200,6 @@
     font-weight: 560;
     text-align: left;
     overflow: hidden;
-    transition: background 0.15s ease-out;
   }
   .tile:hover {
     background: var(--surface-hover);
@@ -232,7 +235,6 @@
     border-radius: 18px;
     background: var(--surface);
     outline: none;
-    transition: background 0.15s ease-out;
   }
   .hero:hover {
     background: var(--surface-hover);
@@ -272,9 +274,7 @@
     color: #0b0b0e;
     opacity: 0;
     transform: translateY(6px);
-    transition:
-      opacity 0.15s ease-out,
-      transform 0.15s ease-out;
+    transition: opacity 150ms ease-out, transform 150ms ease-out;
   }
   .hero:hover .hero-play,
   .hero:focus-within .hero-play {

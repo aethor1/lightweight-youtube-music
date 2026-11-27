@@ -1,8 +1,9 @@
 <script lang="ts">
-  let { playing = true }: { playing?: boolean } = $props();
+  import { player } from "$lib/player.svelte";
+  let { playing = player.snap.playing }: { playing?: boolean } = $props();
 </script>
 
-<span class="eq" class:playing>
+<span class="eq" class:playing={playing && player.snap.playing && !player.snap.loading && player.documentVisible}>
   <i></i><i></i><i></i>
 </span>
 
@@ -16,7 +17,9 @@
   }
   i {
     flex: 1;
-    height: 30%;
+    height: 100%;
+    transform: scaleY(0.3);
+    transform-origin: bottom;
     border-radius: 2px;
     background: var(--accent);
   }
@@ -34,10 +37,10 @@
   @keyframes b {
     0%,
     100% {
-      height: 25%;
+      transform: scaleY(0.25);
     }
     50% {
-      height: 100%;
+      transform: scaleY(1);
     }
   }
 </style>

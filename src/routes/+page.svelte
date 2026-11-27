@@ -1,16 +1,18 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { fly } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { LogicalSize } from "@tauri-apps/api/dpi";
   import { api } from "$lib/api";
   import { nav } from "$lib/nav.svelte";
   import { player } from "$lib/player.svelte";
-  import { installCssSprings, rise, sink } from "$lib/spring";
+  import { installCssSprings } from "$lib/spring";
   import { ui } from "$lib/ui.svelte";
   import { settings } from "$lib/settings.svelte";
   import Titlebar from "$lib/components/Titlebar.svelte";
-  import Sidebar from "$lib/components/Sidebar.svelte";
+  import SearchPopup from "$lib/components/SearchPopup.svelte";
   import PlayerBar from "$lib/components/PlayerBar.svelte";
   import NowPlaying from "$lib/components/NowPlaying.svelte";
   import QueueDrawer from "$lib/components/QueueDrawer.svelte";
@@ -96,6 +98,13 @@
     return t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable;
   }
   function keys(e: KeyboardEvent) {
+    if (ui.searchOpen || cookieOpen) return;
+    if (settings.s.inAppShortcuts && e.ctrlKey && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      ui.nowPlaying = false;
+      ui.searchOpen = true;
+      return;
+    }
     if (typing(e)) return;
     if (e.key === "Escape") {
       // An open context menu / dialog handles its own Escape.
@@ -118,10 +127,10 @@
         ui.npTab = "lyrics";
         ui.nowPlaying = !ui.nowPlaying;
       }
-    } else if ((e.key === "k" || e.key === "f") && e.ctrlKey) {
+    } else if (e.key === "f" && e.ctrlKey) {
       e.preventDefault();
       ui.nowPlaying = false;
-      nav.go({ name: "search" });
+      ui.searchOpen = true;
     } else if (e.key === "ArrowLeft" && e.altKey) nav.back();
     else if (e.key === "ArrowRight" && e.altKey) nav.forward();
   }
@@ -133,14 +142,13 @@
 {#if ui.mini}
   <MiniPlayer onExit={exitMini} />
 {:else if ready}
-  <div class="app">
+  <div class="app" style:--playerbar={player.current ? "88px" : "0px"}>
     <div class="tint" style:opacity={player.current ? 1 : 0.6}></div>
-    <Sidebar onPasteCookie={() => (cookieOpen = true)} />
-    <Titlebar />
+    <Titlebar onPasteCookie={() => (cookieOpen = true)} />
     <main bind:this={main}>
       <div class="stack">
         {#key nav.serial}
-          <div class="page" in:rise={{ x: nav.dir * 24, y: 0, preset: "snappy" }} out:sink={{ duration: 90, y: 0 }}>
+          <div class="page" in:fly={{ x: nav.dir * 24, duration: 180, easing: cubicOut }} out:fly={{ duration: 90, easing: cubicOut }}>
             {#if nav.route.name === "home"}
               <Home />
             {:else if nav.route.name === "discover"}
@@ -166,19 +174,20 @@
     <ContextMenu />
     <Toast />
     <CookieDialog bind:open={cookieOpen} />
+    {#if ui.searchOpen}<SearchPopup />{/if}
   </div>
 {/if}
 
 <style>
   .app {
-    --page-pad-top: 64px;
+    --page-pad-top: 76px;
     --page-pad-x: 40px;
     position: fixed;
     inset: 0;
   }
   .tint {
     position: absolute;
-    left: var(--sidebar);
+    left: 0;
     right: 0;
     top: 0;
     height: 420px;
@@ -187,12 +196,12 @@
       radial-gradient(70% 100% at 20% 0%, color-mix(in srgb, var(--c1) 85%, transparent), transparent 70%),
       radial-gradient(60% 90% at 85% 0%, color-mix(in srgb, var(--c2) 70%, transparent), transparent 70%);
     opacity: 1;
-    transition: opacity 1s;
+    transition: opacity 180ms ease-out;
   }
   main {
     position: absolute;
     top: 0;
-    left: var(--sidebar);
+    left: 0;
     right: 0;
     bottom: var(--playerbar);
     overflow-y: auto;

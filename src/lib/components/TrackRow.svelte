@@ -48,7 +48,7 @@
     {#if numbered}
       <span class="num">{index + 1}</span>
     {:else}
-      <div class="thumb"><Art src={item.thumb} size={96} radius={6} /></div>
+      <div class="thumb"><Art src={item.thumb} size={88} radius={6} /></div>
     {/if}
     <button class="playbtn" onclick={play} aria-label="Play">
       {#if isCurrent && player.snap.playing}
@@ -85,6 +85,8 @@
 
 <style>
   .row {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 58px;
     display: grid;
     grid-template-columns: 44px minmax(0, 1.4fr) minmax(0, 1fr) 72px;
     align-items: center;
@@ -92,7 +94,7 @@
     height: 58px;
     padding: 0 12px 0 8px;
     border-radius: 10px;
-    transition: background 0.15s ease-out;
+
     outline: none;
   }
   .row:focus-visible {
@@ -134,7 +136,7 @@
     border-radius: 6px;
     background: rgba(0, 0, 0, 0.45);
     opacity: 0;
-    transition: opacity 0.15s ease-out;
+    transition: opacity 150ms ease-out;
   }
   .playbtn:focus-visible {
     opacity: 1;

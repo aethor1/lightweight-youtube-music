@@ -8,6 +8,7 @@
   import { tick, untrack } from "svelte";
   import { api, type Item } from "$lib/api";
   import { player } from "$lib/player.svelte";
+  import { ui } from "$lib/ui.svelte";
   import { fade } from "svelte/transition";
 
   let { item, visible = true }: { item: Item | null; visible?: boolean } = $props();
@@ -19,7 +20,9 @@
   // Depend on the track id only: snapshots replace `item` with a fresh object on
   // every play/pause/volume change, which must not reset the lyrics.
   const itemId = $derived(item?.id);
+  const engaged = $derived(visible && ui.nowPlaying && player.documentVisible);
   $effect(() => {
+    if (!engaged) return;
     const id = itemId;
     placed = false;
     failed = false;
@@ -33,17 +36,19 @@
     if (!id) return;
     loading = true;
     const it = untrack(() => $state.snapshot(item) as Item);
+    let cancelled = false;
     api
       .lyrics(it)
       .then((l) => {
         if (cache.size > 30) cache.delete(cache.keys().next().value!);
         cache.set(id, l);
-        if (itemId === id) lyrics = l;
+        if (!cancelled && itemId === id) lyrics = l;
       })
-      .catch(() => (failed = true))
+      .catch(() => { if (!cancelled) failed = true; })
       .finally(() => {
-        if (itemId === id) loading = false;
+        if (!cancelled && itemId === id) loading = false;
       });
+    return () => { cancelled = true; };
   });
 
   interface Line {
@@ -70,7 +75,8 @@
   // Lyrics lead the audio slightly — it feels more "in time" to the eye.
   const LEAD = 0.2;
   const active = $derived.by(() => {
-    const p = player.pos + LEAD;
+    if (!engaged) return -1;
+    const p = player.lyricPos + LEAD;
     let a = -1;
     for (let i = 0; i < lines.length; i++) {
       if (lines[i].t <= p) a = i;
@@ -90,6 +96,20 @@
   let instant = $state(true);
   let placed = false;
 
+  $effect(() => {
+    const smooth = engaged && lines.length > 0;
+    untrack(() => player.setLyricsVisible(smooth));
+    return () => player.setLyricsVisible(false);
+  });
+
+  $effect(() => {
+    if (!engaged) {
+      clearTimeout(resume);
+      following = true;
+    }
+    return () => clearTimeout(resume);
+  });
+
   function targetFor(i: number) {
     const el = els[Math.max(0, i)];
     if (!el) return 0;
@@ -97,28 +117,36 @@
   }
 
   $effect(() => {
+    if (!engaged || !vh) {
+      placed = false;
+      return;
+    }
     // re-run on active / size / content / visibility change
     void active;
     void vh;
     void lines.length;
     void lyrics;
-    if (!visible || !vh) {
-      placed = false;
-      return;
-    }
+    let cancelled = false;
+    let frame = 0;
     tick().then(() => {
-      if (!following) return;
+      if (cancelled || !following) return;
       if (!placed && lines.length) {
         placed = true;
         instant = true;
         scrollY = targetFor(active);
-        requestAnimationFrame(() => requestAnimationFrame(() => (instant = false)));
+        frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(() => (instant = false));
+        });
       } else scrollY = targetFor(active);
     });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
   });
 
   function wheel(e: WheelEvent) {
-    if (!lines.length) return;
+    if (!engaged || !lines.length) return;
     e.preventDefault();
     if (following) manual = scrollY;
     following = false;
@@ -139,22 +167,15 @@
 
   const y = $derived(following ? scrollY : manual);
 
-  function lineStyle(i: number) {
-    const d = i - active;
-    // Lines far off-screen skip the filter entirely (it's invisible there and costs repaints).
-    const blur = following && d !== 0 && Math.abs(d) <= 14 ? Math.min(Math.abs(d), 5) * 0.65 : 0;
-    return `transform: scale(${d === 0 ? 1 : 0.965}); filter: ${blur ? `blur(${blur}px)` : "none"}`;
-  }
-
   // One transform for the whole block (lines + credit) so they can never drift apart.
   const blockStyle = $derived(
     `transform: translate3d(0, ${-y}px, 0); transition: ${
-      instant ? "none" : following ? "transform 420ms cubic-bezier(.22,.8,.3,1)" : "transform 160ms cubic-bezier(.2,.8,.2,1)"
+      instant || !engaged ? "none" : following ? "transform 200ms ease-out" : "transform 160ms ease-out"
     }`,
   );
 
   function gapProgress(l: Line) {
-    return Math.min(1, Math.max(0, (player.pos - l.t) / Math.max(0.1, l.end - l.t)));
+    return engaged ? Math.min(1, Math.max(0, (player.lyricPos - l.t) / Math.max(0.1, l.end - l.t))) : 0;
   }
 </script>
 
@@ -169,10 +190,10 @@
     <div class="lines" class:hovering={!following} style={blockStyle}>
       {#each lines as l, i (l.t + ":" + i)}
         {#if l.gap}
-          <div class="line gap" class:on={i === active} bind:this={els[i]} style={lineStyle(i)}>
+          <div class="line gap" class:on={i === active} bind:this={els[i]}>
             {#if i === active}
               {@const p = gapProgress(l)}
-              <div class="dots" style:--p={p}>
+              <div class="dots">
                 {#each [0, 1, 2] as k}
                   <span style:opacity={0.25 + 0.75 * Math.min(1, Math.max(0, p * 3 - k))}></span>
                 {/each}
@@ -185,7 +206,6 @@
             class:on={i === active}
             class:past={i < active}
             bind:this={els[i]}
-            style={lineStyle(i)}
             onclick={() => seekTo(l)}>{l.text}</button
           >
         {/if}
@@ -215,7 +235,6 @@
   }
   .lines {
     padding: 0 8px;
-    will-change: transform;
   }
   .line {
     display: block;
@@ -229,14 +248,8 @@
     margin: 4px 0;
     border-radius: 14px;
     color: rgba(255, 255, 255, 0.3);
-    transform-origin: left center;
     text-wrap: balance;
     cursor: pointer;
-    transition:
-      transform 300ms cubic-bezier(.22, .8, .3, 1),
-      filter 300ms ease-out,
-      background 0.15s,
-      color 0.25s;
   }
   .line:hover {
     background: rgba(255, 255, 255, 0.06);
@@ -254,7 +267,6 @@
   }
   .line.on {
     color: #fff;
-    text-shadow: 0 0 28px rgba(255, 255, 255, 0.28);
   }
   .hovering .line {
     color: rgba(255, 255, 255, 0.5);
@@ -273,24 +285,12 @@
     display: flex;
     gap: 10px;
     padding: 18px 16px;
-    animation: breathe 2.4s ease-in-out infinite;
-    transform-origin: left center;
   }
   .dots span {
     width: 12px;
     height: 12px;
     border-radius: 50%;
     background: #fff;
-    transition: opacity 0.3s;
-  }
-  @keyframes breathe {
-    0%,
-    100% {
-      transform: scale(0.88);
-    }
-    50% {
-      transform: scale(1.08);
-    }
   }
   .credit {
     padding: 28px 24px 50vh;
@@ -335,17 +335,11 @@
     border-radius: 10px;
     background: linear-gradient(90deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.06));
     background-size: 200% 100%;
-    animation: sh 1.4s linear infinite;
   }
   .w2 {
     width: 54%;
   }
   .w3 {
     width: 64%;
-  }
-  @keyframes sh {
-    to {
-      background-position: -200% 0;
-    }
   }
 </style>

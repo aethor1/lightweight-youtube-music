@@ -65,7 +65,6 @@
     background: var(--text);
     color: #000;
     font-weight: 600;
-    transition: filter 0.15s ease-out;
   }
   button:hover {
     filter: brightness(0.9);

@@ -82,7 +82,7 @@
       <h1 class="cat">{title || "Browse"}</h1>
     {:else if isArtist}
       <div class="artist-hero">
-        {#if thumb}<img src={img(thumb, 1400)} alt="" />{/if}
+        {#if thumb}<img src={img(thumb, 900)} alt="" loading="lazy" decoding="async" />{/if}
         <div class="fade"></div>
         <div class="ah-content">
           <h1>{title}</h1>
@@ -96,7 +96,7 @@
     {:else}
       <header class="hdr">
         <div class="cover">
-          <Art src={thumb} size={600} radius={16} />
+          <Art src={thumb} size={464} radius={16} />
         </div>
         <div class="info">
           <div class="kind">{h?.subtitle || (isAlbum ? "Album" : "Playlist")}</div>

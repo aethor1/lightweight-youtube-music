@@ -9,14 +9,15 @@
     wide = false,
   }: { src: string | null | undefined; size?: number; round?: boolean; radius?: number; id?: string; wide?: boolean } = $props();
   let loaded = $state(false);
-  const url = $derived(img(src, size));
+  let width = $state(0);
+  const url = $derived(width > 0 ? img(src, Math.min(size, Math.floor(width * 2))) : "");
   $effect(() => {
     void url;
     loaded = false;
   });
 </script>
 
-<div class="art" class:round class:wide {id} style:--r="{radius}px">
+<div bind:clientWidth={width} class="art" class:round class:wide {id} style:--r="{radius}px">
   {#if url}
     <img src={url} alt="" class:loaded onload={() => (loaded = true)} loading="lazy" decoding="async" />
   {/if}
@@ -44,9 +45,7 @@
     object-fit: cover;
     opacity: 0;
     transform: scale(1.04);
-    transition:
-      opacity 0.25s ease-out,
-      transform 0.25s ease-out;
+    transition: opacity 200ms ease-out, transform 200ms ease-out;
   }
   img.loaded {
     opacity: 1;

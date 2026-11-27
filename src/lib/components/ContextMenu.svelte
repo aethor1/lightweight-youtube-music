@@ -123,8 +123,7 @@
     max-width: 300px;
     padding: 6px;
     border-radius: 12px;
-    background: rgba(26, 26, 31, 0.96);
-    backdrop-filter: blur(24px);
+    background: rgba(26, 26, 31, 0.98);
     border: 1px solid rgba(255, 255, 255, 0.1);
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
     transform-origin: top left;
@@ -145,7 +144,6 @@
     border-radius: 8px;
     font-size: 13.5px;
     text-align: left;
-    transition: background 0.1s ease-out;
   }
   .menu button:hover,
   .menu button:focus-visible {

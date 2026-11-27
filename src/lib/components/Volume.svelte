@@ -64,6 +64,14 @@
   button:hover {
     color: var(--text);
   }
+  button:focus-visible,
+  .track:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  button:active {
+    transform: scale(0.94);
+  }
   .track {
     height: 18px;
     display: flex;
@@ -77,7 +85,6 @@
     border-radius: 4px;
     background: rgba(255, 255, 255, 0.14);
     overflow: hidden;
-    transition: height 180ms cubic-bezier(.2,.8,.2,1);
   }
   .track:hover .rail,
   .drag .rail {

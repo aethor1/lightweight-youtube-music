@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Disc3, ListPlus, LoaderCircle, MoreHorizontal, Trash2, User } from "@lucide/svelte";
-  import { tick } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { fade } from "svelte/transition";
   import { api, artistNames, fmtTime, type Item } from "$lib/api";
   import { cachedBrowse, nav, open } from "$lib/nav.svelte";
@@ -39,15 +39,31 @@
   let scroller = $state<HTMLDivElement>();
   let nowEl = $state<HTMLElement>();
   let ready = false;
+  let alive = true;
+  let settle: ReturnType<typeof setTimeout> | undefined;
+
+  onDestroy(() => {
+    alive = false;
+    clearTimeout(settle);
+  });
+
+  $effect(() => {
+    if (!player.documentVisible) {
+      clearTimeout(settle);
+      loadingMore = false;
+    }
+  });
 
   // ---- initial position: current song near the top, instantly ----
   $effect(() => {
-    if (!scroller || ready) return;
+    if (!player.documentVisible || !scroller || ready) return;
+    let cancelled = false;
     tick().then(() => {
-      if (!scroller) return;
+      if (cancelled || !scroller) return;
       scroller.scrollTop = nowEl ? Math.max(0, nowEl.offsetTop - 12) : 0;
-      requestAnimationFrame(() => requestAnimationFrame(() => (ready = true)));
+      ready = true;
     });
+    return () => { cancelled = true; };
   });
 
   // ---- b. load more at the bottom ----
@@ -55,7 +71,7 @@
   let lastMore = 0;
   async function loadMore() {
     const now = Date.now();
-    if (loadingMore || now - lastMore < MORE_EVERY_MS || upNext.length >= MAX_UPCOMING || !player.current) return;
+    if (!player.documentVisible || loadingMore || now - lastMore < MORE_EVERY_MS || upNext.length >= MAX_UPCOMING || !player.current) return;
     lastMore = now;
     loadingMore = true;
     try {
@@ -63,18 +79,24 @@
     } catch {
       /* radio may be unavailable; try again later */
     }
+    if (!alive) return;
     // Keep the row visible briefly so a fast no-op doesn't flicker.
-    setTimeout(() => (loadingMore = false), 600);
+    if (player.documentVisible) settle = setTimeout(() => (loadingMore = false), 600);
+    else loadingMore = false;
   }
 
   // ---- c. earlier (listening history), only when scrolled to the very top ----
   let earlier = $state<Item[]>([]);
   let earlierState = $state<"idle" | "loading" | "done">("idle");
   async function loadEarlier() {
-    if (earlierState !== "idle" || !ui.loggedIn || !scroller) return;
+    if (!player.documentVisible || earlierState !== "idle" || !ui.loggedIn || !scroller) return;
     earlierState = "loading";
     try {
       const page = await cachedBrowse("FEmusic_history");
+      if (!alive || !player.documentVisible) {
+        earlierState = "idle";
+        return;
+      }
       const seen = new Set<string>();
       const items = page.shelves
         .flatMap((s) => s.items)
@@ -134,7 +156,7 @@
     menu = null;
   }
 
-  // Menus live on <body>: the drawer's backdrop-filter would otherwise trap position:fixed.
+  // Keep fixed menus outside the sliding drawer.
   function portal(node: HTMLElement) {
     document.body.appendChild(node);
     return { destroy: () => node.remove() };
@@ -187,7 +209,7 @@
     onkeydown={(e) => rowKey(e, () => api.jump(en.i))}
     oncontextmenu={(e) => openMenu(e, en.it, en.i)}
   >
-    <div class="th"><Art src={en.it.thumb} size={96} radius={6} /></div>
+    <div class="th"><Art src={en.it.thumb} size={84} radius={6} /></div>
     <div class="m">
       <div class="t ellipsis">{en.it.title}</div>
       <div class="s ellipsis">{artistNames(en.it) || en.it.subtitle}</div>
@@ -197,7 +219,7 @@
   </div>
 {/snippet}
 
-<div class="queue" class:dark bind:this={scroller} onscroll={check} {onwheel}>
+<div class="queue" class:dark class:inactive={!player.documentVisible} bind:this={scroller} onscroll={check} {onwheel}>
   {#if earlier.length}
     <div class="label">Earlier</div>
     {#each earlier as it, n (it.id + n)}
@@ -209,7 +231,7 @@
         onkeydown={(e) => rowKey(e, () => open(it, earlier))}
         oncontextmenu={(e) => openMenu(e, it, null)}
       >
-        <div class="th"><Art src={it.thumb} size={96} radius={6} /></div>
+        <div class="th"><Art src={it.thumb} size={84} radius={6} /></div>
         <div class="m">
           <div class="t ellipsis">{it.title}</div>
           <div class="s ellipsis">{artistNames(it) || it.subtitle}</div>
@@ -232,7 +254,7 @@
   {#if player.current}
     <div class="label first" bind:this={nowEl}>Now playing</div>
     <div class="row now">
-      <div class="th"><Art src={player.current.thumb} size={96} radius={6} /></div>
+      <div class="th"><Art src={player.current.thumb} size={84} radius={6} /></div>
       <div class="m">
         <div class="t ellipsis">{player.current.title}</div>
         <div class="s ellipsis">{artistNames(player.current)}</div>
@@ -313,9 +335,6 @@
     font-weight: 600;
     color: var(--text-2);
     border: 1px solid rgba(255, 255, 255, 0.1);
-    transition:
-      background 0.15s,
-      color 0.15s;
   }
   .save:hover:not(:disabled) {
     background: var(--surface-hover);
@@ -329,6 +348,8 @@
     cursor: default;
   }
   .row {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 56px;
     display: grid;
     grid-template-columns: 42px minmax(0, 1fr) auto auto;
     gap: 12px;
@@ -336,9 +357,7 @@
     padding: 7px 10px;
     border-radius: 10px;
     cursor: pointer;
-    transition:
-      background 0.15s,
-      opacity 0.15s;
+    transition: opacity 150ms ease-out;
   }
   .row.dim {
     opacity: 0.55;
@@ -397,10 +416,7 @@
     place-items: center;
     color: var(--text-3);
     opacity: 0;
-    transition:
-      opacity 0.15s,
-      background 0.15s,
-      color 0.15s;
+    transition: opacity 150ms ease-out;
   }
   .row:hover .x,
   .row:focus-within .x,
@@ -431,6 +447,9 @@
   .more :global(.spin) {
     animation: spin 0.9s linear infinite;
   }
+  .inactive .more :global(.spin) {
+    animation: none;
+  }
   @keyframes spin {
     to {
       transform: rotate(360deg);
@@ -448,8 +467,7 @@
     min-width: 200px;
     padding: 6px;
     border-radius: 14px;
-    background: rgba(30, 30, 36, 0.94);
-    backdrop-filter: blur(30px) saturate(1.6);
+    background: rgba(30, 30, 36, 0.98);
     border: 1px solid rgba(255, 255, 255, 0.08);
     box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
   }
@@ -462,7 +480,6 @@
     border-radius: 8px;
     font-size: 13.5px;
     text-align: left;
-    transition: background 0.12s;
   }
   .menu button:hover,
   .menu button:focus-visible {

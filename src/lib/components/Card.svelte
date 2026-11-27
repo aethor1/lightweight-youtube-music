@@ -42,9 +42,9 @@
   }}
 >
   <div class="artwrap" class:round>
-    <Art src={item.thumb} size={wide ? 480 : 360} {round} {wide} radius={12} />
+    <Art src={item.thumb} size={wide ? 480 : 352} {round} {wide} radius={12} />
     <button class="play" class:show={busy || isCurrent} onclick={play} aria-label="Play">
-      {#if busy}<span class="spin"></span>{:else}<Glyph name={isCurrent && player.snap.playing ? "pause" : "play"} size={18} />{/if}
+      {#if busy}<span class="spin" class:inactive={!player.documentVisible}></span>{:else}<Glyph name={isCurrent && player.snap.playing ? "pause" : "play"} size={18} />{/if}
     </button>
   </div>
   <div class="meta">
@@ -61,7 +61,7 @@
     padding: 10px;
     margin: -10px;
     border-radius: 16px;
-    transition: background 0.15s ease-out;
+
     outline: none;
   }
   .card:hover {
@@ -94,9 +94,7 @@
     color: #0b0b0e;
     opacity: 0;
     transform: translateY(6px);
-    transition:
-      opacity 0.15s ease-out,
-      transform 0.15s ease-out;
+    transition: opacity 150ms ease-out, transform 150ms ease-out;
   }
   .round .play {
     right: 6%;
@@ -130,6 +128,9 @@
     to {
       transform: rotate(360deg);
     }
+  }
+  .spin.inactive {
+    animation: none;
   }
   .meta {
     padding: 10px 2px 0;

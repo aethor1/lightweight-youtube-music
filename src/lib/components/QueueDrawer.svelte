@@ -6,7 +6,7 @@
   import QueueList from "./QueueList.svelte";
 
   function slide(_n: Element) {
-    return { duration: 260, easing: cubicOut, css: (_t: number, u: number) => `transform: translateX(${u * 105}%)` };
+    return { duration: 200, easing: cubicOut, css: (_t: number, u: number) => `transform: translateX(${u * 105}%)` };
   }
   function slideOut(_n: Element) {
     return { duration: 200, easing: cubicOut, css: (t: number, u: number) => `transform: translateX(${u * 105}%); opacity: ${t}` };
@@ -42,8 +42,7 @@
     display: flex;
     flex-direction: column;
     border-radius: 20px;
-    background: rgba(22, 22, 26, 0.86);
-    backdrop-filter: blur(40px) saturate(1.5);
+    background: rgba(22, 22, 26, 0.97);
     border: 1px solid var(--line);
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
   }

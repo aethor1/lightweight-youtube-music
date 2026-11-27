@@ -14,13 +14,13 @@
   import Scrubber from "./Scrubber.svelte";
   import Volume from "./Volume.svelte";
 
-  // Short ease-out fade + nudge; keeps every open/close beat under ~280ms.
-  function enter(_n: Element, { y = 10, delay = 0, duration = 220 }: { y?: number; delay?: number; duration?: number } = {}) {
+  // Short ease-out fade and nudge.
+  function enter(_n: Element, { y = 10, delay = 0, duration = 200 }: { y?: number; delay?: number; duration?: number } = {}) {
     return { delay, duration, easing: cubicOut, css: (t: number, u: number) => `opacity: ${t}; transform: translateY(${u * y}px)` };
   }
 
   // Shared-element morph: the artwork flies between the player bar thumbnail
-  // and its big position here (FLIP), on a spring going in.
+  // and its big position here (FLIP).
   function delta(node: HTMLElement) {
     const from = document.getElementById("bar-art")?.getBoundingClientRect();
     const to = node.getBoundingClientRect();
@@ -31,23 +31,24 @@
     const d = delta(node);
     if (!d) return { duration: 0 };
     return {
-      duration: 280,
+      duration: 200,
       easing: cubicOut,
       css: (_t: number, u: number) =>
-        `transform-origin: 0 0; transform: translate(${d.dx * u}px, ${d.dy * u}px) scale(${1 - (1 - d.s) * u}); border-radius: ${14 + u * 20}px`,
+        `transform-origin: 0 0; transform: translate(${d.dx * u}px, ${d.dy * u}px) scale(${1 - (1 - d.s) * u})`,
     };
   }
   function artOut(node: HTMLElement) {
     const d = delta(node);
     if (!d) return { duration: 0 };
     return {
-      duration: 220,
+      duration: 200,
       easing: cubicOut,
       css: (_t: number, u: number) =>
         `transform-origin: 0 0; transform: translate(${d.dx * u}px, ${d.dy * u}px) scale(${1 - (1 - d.s) * u})`,
     };
   }
 
+  let artWidth = $state(0);
   const cur = $derived(player.current);
   const tab = $derived(ui.npTab);
 
@@ -60,8 +61,8 @@
 </script>
 
 {#if ui.nowPlaying}
-  <div class="np" in:fade={{ duration: 220 }} out:fade={{ duration: 200 }}>
-    <FluidBackground art={img(cur?.thumb, 240)} />
+  <div class="np" in:fade={{ duration: 200 }} out:fade={{ duration: 200 }}>
+    <FluidBackground art={cur?.thumb ?? ""} />
 
     <div class="top" data-tauri-drag-region>
       <button class="close press" onclick={() => (ui.nowPlaying = false)} aria-label="Close" in:enter|global={{ y: -8, delay: 20 }}>
@@ -76,16 +77,20 @@
 
     <div class="body">
       <div class="left">
-        <div class="art-slot">
+        <div class="art-slot" bind:clientWidth={artWidth}>
           <div class="art-fly" in:artIn out:artOut>
             {#key cur?.thumb}
-              <img
-                class="art"
-                class:paused={!player.snap.playing}
-                src={img(cur?.thumb, 900)}
-                alt=""
-                in:fade={{ duration: 250 }}
-              />
+              {#if artWidth > 0}
+                <img
+                  class="art"
+                  class:paused={!player.snap.playing}
+                  src={img(cur?.thumb, Math.min(900, Math.floor(artWidth * 2)))}
+                  loading="lazy"
+                  decoding="async"
+                  alt=""
+                  in:fade={{ duration: 200 }}
+                />
+              {/if}
             {/key}
           </div>
         </div>
@@ -108,7 +113,7 @@
 
       <div class="right" in:enter|global={{ delay: 40, y: 16 }}>
         <!-- Kept mounted (just hidden) so switching back doesn't refetch or remount. -->
-        <div class="pane" class:hide={tab !== "lyrics"}><Lyrics item={cur} visible={tab === "lyrics"} /></div>
+        <div class="pane" class:hide={tab !== "lyrics"}><Lyrics item={cur} visible={ui.nowPlaying && tab === "lyrics"} /></div>
         {#if tab !== "lyrics"}
           <div class="pane"><QueueList dark /></div>
         {/if}
@@ -142,7 +147,6 @@
     display: grid;
     place-items: center;
     background: rgba(255, 255, 255, 0.1);
-    backdrop-filter: blur(20px);
   }
   .close:hover {
     background: rgba(255, 255, 255, 0.18);
@@ -154,7 +158,6 @@
     padding: 4px;
     border-radius: 99px;
     background: rgba(0, 0, 0, 0.22);
-    backdrop-filter: blur(20px);
   }
   .tabs .pill {
     position: absolute;
@@ -164,7 +167,7 @@
     width: calc(50% - 4px);
     border-radius: 99px;
     background: rgba(255, 255, 255, 0.16);
-    transition: transform 200ms cubic-bezier(.2,.8,.2,1);
+    transition: transform 200ms ease-out;
   }
   .tabs button {
     position: relative;
@@ -176,12 +179,12 @@
     font-size: 13px;
     font-weight: 600;
     color: var(--text-2);
-    transition:
-      color 0.15s,
-      background 0.15s;
   }
   .tabs button:hover {
     color: var(--text);
+  }
+  .tabs button:active {
+    opacity: 0.8;
   }
   .tabs button:focus-visible,
   .close:focus-visible {
@@ -233,7 +236,7 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-    transition: transform 300ms cubic-bezier(.2,.8,.2,1);
+    transition: transform 200ms ease-out;
   }
   .art.paused {
     transform: scale(0.9);

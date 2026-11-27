@@ -19,8 +19,7 @@
     max-width: 560px;
     padding: 12px 18px;
     border-radius: 14px;
-    background: rgba(32, 32, 38, 0.94);
-    backdrop-filter: blur(24px);
+    background: rgba(32, 32, 38, 0.98);
     border: 1px solid rgba(255, 255, 255, 0.08);
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
     font-size: 13.5px;

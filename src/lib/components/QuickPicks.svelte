@@ -84,6 +84,8 @@
 
 <style>
   .qp {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 286px;
     margin-bottom: 34px;
     min-width: 0;
   }
@@ -109,7 +111,6 @@
     border: 1px solid rgba(255, 255, 255, 0.12);
     font-size: 13px;
     font-weight: 600;
-    transition: background 0.15s ease-out;
   }
   .pill:hover {
     background: var(--surface-hover);
@@ -128,9 +129,7 @@
     display: grid;
     place-items: center;
     background: var(--surface);
-    transition:
-      background 0.15s ease-out,
-      opacity 0.15s ease-out;
+    transition: opacity 150ms ease-out;
   }
   .arrows button:hover {
     background: var(--surface-active);
@@ -154,9 +153,11 @@
   }
   .strip {
     display: flex;
-    transition: transform 0.2s ease-out;
+    transition: transform 200ms ease-out;
   }
   .page {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 240px;
     flex: 0 0 100%;
     min-width: 0;
     display: grid;
@@ -173,7 +174,6 @@
     padding: 0 8px;
     border-radius: 10px;
     outline: none;
-    transition: background 0.15s ease-out;
   }
   .row:hover {
     background: var(--surface-hover);

@@ -67,7 +67,7 @@
             {#if it === LIKED}
               <div class="heart"><Heart size={18} fill="currentColor" /></div>
             {:else}
-              <Art src={it.thumb} size={96} radius={6} />
+              <Art src={it.thumb} size={84} radius={6} />
             {/if}
             <button class="play" aria-label="Play {it.title}" onclick={(e) => (e.stopPropagation(), playItem(it).catch((x) => ui.notify(String(x))))}>
               <Glyph name="play" size={14} />
@@ -86,6 +86,8 @@
 
 <style>
   .lib {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 112px;
     margin-bottom: 28px;
     min-width: 0;
   }
@@ -111,7 +113,6 @@
     font-weight: 560;
     text-align: left;
     outline: none;
-    transition: background 0.15s ease-out;
   }
   .tile:hover {
     background: var(--surface-hover);
@@ -152,7 +153,7 @@
     border-radius: 6px;
     background: rgba(0, 0, 0, 0.55);
     opacity: 0;
-    transition: opacity 0.15s ease-out;
+    transition: opacity 150ms ease-out;
   }
   .tile:hover .play,
   .play:focus-visible {

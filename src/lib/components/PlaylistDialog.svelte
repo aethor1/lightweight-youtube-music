@@ -125,7 +125,7 @@
         {:else}
           {#each lists as p, i (p.id + ":" + i)}
             <button class="pl" disabled={busy} onclick={() => add(p)}>
-              <span class="th"><Art src={p.thumb} size={96} radius={6} /></span>
+              <span class="th"><Art src={p.thumb} size={72} radius={6} /></span>
               <span class="nm ellipsis">{p.title}</span>
             </button>
           {/each}
@@ -186,7 +186,6 @@
     outline: none;
     font-size: 14px;
     user-select: text;
-    transition: border-color 0.15s ease-out;
   }
   input::placeholder {
     color: var(--text-3);
@@ -205,9 +204,7 @@
     color: #0b0b0e;
     font-weight: 600;
     font-size: 13.5px;
-    transition:
-      filter 0.15s ease-out,
-      opacity 0.15s ease-out;
+    transition: opacity 150ms ease-out;
   }
   .primary:hover:not(:disabled) {
     filter: brightness(1.1);
@@ -234,6 +231,8 @@
     padding: 0 8px;
   }
   .pl {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 52px;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -244,7 +243,6 @@
     text-align: left;
     font-size: 14px;
     font-weight: 500;
-    transition: background 0.15s ease-out;
   }
   .pl:hover:not(:disabled) {
     background: var(--surface-hover);

@@ -36,9 +36,9 @@
   --text-3: rgba(244, 244, 246, 0.38);
   --radius: 14px;
   --radius-sm: 8px;
-  --titlebar: 40px;
-  --sidebar: 236px;
-  --playerbar: 88px;
+  --titlebar: 52px;
+  --sidebar: 0px;
+  --playerbar: 0px;
   --font: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 
   /* fallback until springs are installed from JS */
@@ -46,11 +46,11 @@
   --spring-bouncy-ms: 402ms;
 
   transition:
-    --accent 1.2s ease,
-    --c1 1.6s ease,
-    --c2 1.6s ease,
-    --c3 1.6s ease,
-    --c4 1.6s ease;
+    --accent 0.6s ease-out,
+    --c1 0.6s ease-out,
+    --c2 0.6s ease-out,
+    --c3 0.6s ease-out,
+    --c4 0.6s ease-out;
 }
 
 * {
@@ -138,11 +138,11 @@ img {
 }
 
 .press {
-  transition: transform var(--spring-bouncy-ms) var(--spring-bouncy);
+  transition: transform 180ms ease-out;
 }
 .press:active {
   transform: scale(0.92);
-  transition: transform 90ms ease;
+  transition: transform 90ms ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { ListMusic, MicVocal, PictureInPicture2 } from "@lucide/svelte";
   import { player } from "$lib/player.svelte";
-  import { rise } from "$lib/spring";
+  import { fly } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
   import { ui } from "$lib/ui.svelte";
   import Art from "./Art.svelte";
   import Artists from "./Artists.svelte";
@@ -19,7 +20,8 @@
   }
 </script>
 
-<footer class="bar">
+{#if cur}
+<footer class="bar" transition:fly={{ y: 88, duration: 180, easing: cubicOut }}>
   <div class="left">
     {#if cur}
       <button class="art" class:hidden={ui.nowPlaying} onclick={() => openNp()} aria-label="Open now playing">
@@ -27,7 +29,7 @@
         <span class="expand"></span>
       </button>
       {#key cur.id}
-        <div class="meta" in:rise|global={{ y: 8, preset: "snappy" }}>
+        <div class="meta" in:fly|global={{ y: 8, duration: 180, easing: cubicOut }}>
           <button class="title ellipsis" onclick={() => openNp()}>{cur.title}</button>
           <div class="sub ellipsis"><Artists artists={cur.artists} fallback={cur.subtitle} /></div>
         </div>
@@ -53,6 +55,7 @@
     </button>
   </div>
 </footer>
+{/if}
 
 <style>
   .bar {
@@ -61,14 +64,13 @@
     right: 0;
     bottom: 0;
     z-index: 60;
-    height: var(--playerbar);
+    height: 88px;
     display: grid;
     grid-template-columns: minmax(200px, 1fr) minmax(380px, 1.4fr) minmax(200px, 1fr);
     align-items: center;
     gap: 20px;
     padding: 0 20px;
-    background: rgba(14, 14, 17, 0.72);
-    backdrop-filter: blur(30px) saturate(1.6);
+    background: var(--bg-raised);
     border-top: 1px solid var(--line);
   }
   .left {
@@ -83,7 +85,7 @@
     flex-shrink: 0;
     border-radius: 8px;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
-    transition: transform 200ms cubic-bezier(.2,.8,.2,1);
+    transition: transform 180ms ease-out;
   }
   .art.hidden {
     opacity: 0;
@@ -132,10 +134,7 @@
     display: grid;
     place-items: center;
     color: var(--text-2);
-    transition:
-      color 0.2s,
-      background 0.2s,
-      transform 200ms cubic-bezier(.2,.8,.2,1);
+    transition: transform 180ms ease-out;
   }
   .icon:hover {
     color: var(--text);
@@ -143,5 +142,12 @@
   }
   .icon.on {
     color: var(--accent);
+  }
+  button:active {
+    transform: scale(0.94);
+  }
+  button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 </style>

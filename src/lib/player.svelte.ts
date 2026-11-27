@@ -29,40 +29,48 @@ class PlayerStore {
     error: null,
     dur: 0,
   });
-  /** Smoothly extrapolated playback position (seconds), updated every frame while playing. */
+  /** Progress controls share a 4 Hz clock; only visible synced lyrics use frames. */
   pos = $state(0);
+  lyricPos = $state(0);
+  documentVisible = $state(typeof document !== "undefined" && document.visibilityState === "visible");
   dur = $state(0);
   current = $derived<Item | null>(this.snap.index != null ? (this.snap.queue[this.snap.index] ?? null) : null);
   art = $derived(img(this.current?.thumb, 720));
-  /** Raw palette colors, for the fluid background. */
+  /** Raw palette colors, for the static art glow. */
   colors = $state<string[]>(["#2a1d3a", "#142538", "#3a1f26", "#1c2a22"]);
 
   private base = 0;
   private baseT = 0;
   private live = false;
   private raf = 0;
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private lyricsVisible = false;
   private lastThumb = "";
 
   async init() {
+    document.addEventListener("visibilitychange", this.onVisibility);
+    this.onVisibility();
     this.apply(await api.state());
     await listen<Snapshot>("player", (e) => this.apply(e.payload));
     await listen<{ pos: number; dur: number; playing: boolean }>("pos", (e) => this.onPos(e.payload));
-    this.loop();
   }
 
   private apply(s: Snapshot) {
+    const now = performance.now();
+    this.base = this.extrapolate(now);
     const prevId = this.current?.id;
     this.snap = s;
     if (s.dur > 0) this.dur = s.dur;
     if (this.current?.id !== prevId) {
       this.base = 0;
-      this.baseT = performance.now();
       this.pos = 0;
+      this.lyricPos = 0;
       this.dur = s.dur || this.current?.duration || 0;
     }
     this.live = s.playing && !s.loading;
-    if (!this.live) this.base = this.pos;
-    this.baseT = performance.now();
+    this.baseT = now;
+    if (this.documentVisible) this.publish();
+    this.syncClock();
     this.updatePalette();
   }
 
@@ -75,7 +83,8 @@ class PlayerStore {
     this.baseT = now;
     if (p.dur > 0) this.dur = p.dur;
     this.live = p.playing && !this.snap.loading;
-    if (!this.live) this.pos = p.pos;
+    if (this.documentVisible && (!this.live || Math.abs(diff) > 0.35)) this.publish();
+    this.syncClock();
   }
 
   private extrapolate(now: number) {
@@ -83,9 +92,45 @@ class PlayerStore {
     return Math.min(this.base + (now - this.baseT) / 1000, this.dur || Infinity);
   }
 
-  private loop = () => {
-    if (this.live) this.pos = this.extrapolate(performance.now());
-    this.raf = requestAnimationFrame(this.loop);
+  private publish = () => {
+    this.pos = this.extrapolate(performance.now());
+    if (!this.lyricsVisible || !this.live) this.lyricPos = this.pos;
+  };
+
+  private onVisibility = () => {
+    this.documentVisible = document.visibilityState === "visible";
+    if (this.documentVisible) {
+      this.publish();
+      this.lyricPos = this.pos;
+    }
+    this.syncClock();
+  };
+
+  setLyricsVisible(visible: boolean) {
+    this.lyricsVisible = visible;
+    if (visible && this.documentVisible) this.lyricPos = this.extrapolate(performance.now());
+    this.syncClock();
+  }
+
+  private syncClock() {
+    if (this.documentVisible && this.live) {
+      this.timer ??= setInterval(this.publish, 250);
+      if (this.lyricsVisible && !this.raf) this.raf = requestAnimationFrame(this.frame);
+    } else {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    }
+    if (!this.documentVisible || !this.live || !this.lyricsVisible) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+    }
+  }
+
+  private frame = () => {
+    this.raf = 0;
+    if (!this.documentVisible || !this.live || !this.lyricsVisible) return;
+    this.lyricPos = this.extrapolate(performance.now());
+    this.raf = requestAnimationFrame(this.frame);
   };
 
   private async updatePalette() {
@@ -110,16 +155,19 @@ class PlayerStore {
   // ---- actions (optimistic where it matters for feel) ----
   toggle() {
     if (!this.current) return;
+    this.base = this.extrapolate(performance.now());
     this.snap.playing = !this.snap.playing;
     this.live = this.snap.playing && !this.snap.loading;
-    this.base = this.pos;
     this.baseT = performance.now();
+    if (this.documentVisible) this.publish();
+    this.syncClock();
     api.toggle();
   }
   seek(s: number) {
     s = Math.max(0, Math.min(s, this.dur || s));
     this.base = s;
     this.pos = s;
+    this.lyricPos = s;
     this.baseT = performance.now();
     api.seek(s);
   }

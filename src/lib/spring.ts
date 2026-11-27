@@ -1,5 +1,6 @@
-// Real spring physics, baked into easing curves so CSS transitions and Svelte
-// transitions move like Figma's "spring" smart-animate presets.
+import { cubicOut } from "svelte/easing";
+
+// Keep the shared transition API with short compositor-only ease-outs.
 
 export interface SpringOpts {
   stiffness: number;
@@ -15,54 +16,12 @@ export const presets = {
 
 export type Preset = keyof typeof presets;
 
-const cache = new Map<string, { pts: number[]; duration: number }>();
-
-function simulate({ stiffness, damping, mass = 1 }: SpringOpts) {
-  const key = `${stiffness}/${damping}/${mass}`;
-  const hit = cache.get(key);
-  if (hit) return hit;
-  const dt = 1 / 240;
-  let x = 0;
-  let v = 0;
-  let t = 0;
-  let rest = 0;
-  const pts = [0];
-  while (t < 4) {
-    const f = -stiffness * (x - 1) - damping * v;
-    v += (f / mass) * dt;
-    x += v * dt;
-    t += dt;
-    pts.push(x);
-    if (Math.abs(x - 1) < 0.0015 && Math.abs(v) < 0.02) {
-      if (++rest > 10) break;
-    } else rest = 0;
-  }
-  pts[pts.length - 1] = 1;
-  const out = { pts, duration: t };
-  cache.set(key, out);
-  return out;
+export function springCss(_o: SpringOpts) {
+  return { easing: "ease-out", ms: 200 };
 }
 
-export function springCss(o: SpringOpts) {
-  const { pts, duration } = simulate(o);
-  const n = 56;
-  const stops: string[] = [];
-  for (let i = 0; i <= n; i++) stops.push(pts[Math.round((i / n) * (pts.length - 1))].toFixed(4));
-  return { easing: `linear(${stops.join(", ")})`, ms: Math.round(duration * 1000) };
-}
-
-export function springEase(o: SpringOpts) {
-  const { pts, duration } = simulate(o);
-  return {
-    ms: duration * 1000,
-    ease: (t: number) => {
-      const f = Math.min(1, Math.max(0, t)) * (pts.length - 1);
-      const i = Math.floor(f);
-      const a = pts[i];
-      const b = pts[Math.min(i + 1, pts.length - 1)];
-      return a + (b - a) * (f - i);
-    },
-  };
+export function springEase(_o: SpringOpts) {
+  return { ms: 200, ease: cubicOut };
 }
 
 export function installCssSprings() {
@@ -83,7 +42,7 @@ interface RiseOpts {
   preset?: Preset;
 }
 
-/** Spring-driven fly/scale-in. Overshoot is allowed on transform, not opacity. */
+/** Short fly/scale-in, using only transform and opacity. */
 export function rise(_node: Element, { y = 14, x = 0, scale = 1, preset = "smooth" }: RiseOpts = {}) {
   const { ms, ease } = springEase(presets[preset]);
   return {
@@ -97,10 +56,11 @@ export function rise(_node: Element, { y = 14, x = 0, scale = 1, preset = "smoot
   };
 }
 
-/** Quick fade-out used for leaving content so new content's spring reads clearly. */
+/** Quick fade-out for leaving content. */
 export function sink(_node: Element, { duration = 140, y = -6 }: { duration?: number; y?: number } = {}) {
   return {
-    duration,
+    duration: Math.min(duration, 200),
+    easing: cubicOut,
     css: (t: number, u: number) => `opacity: ${t}; transform: translateY(${u * y}px)`,
   };
 }

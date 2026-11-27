@@ -101,7 +101,6 @@
     border-radius: 4px;
     background: rgba(255, 255, 255, 0.14);
     overflow: hidden;
-    transition: height 180ms cubic-bezier(.2,.8,.2,1);
   }
   .big .rail {
     height: 6px;
@@ -140,7 +139,7 @@
     background: #fff;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
     transform: scale(0);
-    transition: transform 200ms cubic-bezier(.2,.8,.2,1);
+    transition: transform 200ms ease-out;
     pointer-events: none;
   }
   .active .knob {
@@ -153,7 +152,6 @@
     padding: 3px 7px;
     border-radius: 6px;
     background: rgba(20, 20, 24, 0.9);
-    backdrop-filter: blur(10px);
     font-size: 11px;
     font-variant-numeric: tabular-nums;
     pointer-events: none;

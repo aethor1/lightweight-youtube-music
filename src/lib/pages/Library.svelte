@@ -124,7 +124,6 @@
     font-size: 14px;
     font-weight: 600;
     color: var(--text-2);
-    transition: color 0.15s ease-out;
   }
   .tabs button:active {
     color: var(--text-2);
@@ -140,9 +139,7 @@
     height: 2px;
     border-radius: 2px;
     background: var(--accent);
-    transition:
-      transform 0.2s ease-out,
-      width 0.2s ease-out;
+    transition: transform 200ms ease-out;
   }
   .gate {
     max-width: 440px;
@@ -198,7 +195,6 @@
     border: 1px solid rgba(255, 255, 255, 0.12);
     font-size: 13px;
     font-weight: 600;
-    transition: background 0.15s ease-out;
   }
   .retry:hover,
   .pill:hover {

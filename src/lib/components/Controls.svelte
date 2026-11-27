@@ -17,8 +17,8 @@
   <button class="skip press" onclick={player.prev} title="Previous">
     <Glyph name="prev" size={big ? 30 : 20} />
   </button>
-  <button class="main press" class:loading={player.snap.loading} onclick={() => player.toggle()} title="Play/Pause">
-    <span class="ring"></span>
+  <button class="main press" class:loading={player.snap.loading && player.documentVisible} onclick={() => player.toggle()} title="Play/Pause">
+    {#if player.snap.loading}<span class="ring"></span>{/if}
     {#key player.snap.playing}
       <span class="icon" in:scale={{ start: 0.5, duration: 180 }}>
         <Glyph name={player.snap.playing ? "pause" : "play"} size={big ? 30 : compact ? 16 : 18} />
@@ -54,15 +54,21 @@
     place-items: center;
     color: var(--text);
   }
+  button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .skip:active,
+  .side:active {
+    transform: scale(0.94);
+  }
   .side {
     width: 32px;
     height: 32px;
     border-radius: 50%;
     color: var(--text-2);
     position: relative;
-    transition:
-      color 0.2s,
-      transform 200ms cubic-bezier(.2,.8,.2,1);
+    transition: transform 200ms ease-out;
   }
   .side:hover {
     color: var(--text);
@@ -97,9 +103,7 @@
     background: var(--text);
     color: #0a0a0c;
     box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
-    transition:
-      transform 200ms cubic-bezier(.2,.8,.2,1),
-      box-shadow 0.3s;
+    transition: transform 200ms ease-out;
   }
   .big .main {
     width: 72px;
@@ -120,7 +124,7 @@
   }
   .main:active {
     transform: scale(0.9);
-    transition: transform 90ms;
+    transition: transform 90ms ease-out;
   }
   .icon {
     display: grid;
@@ -133,7 +137,7 @@
     border-radius: 50%;
     border: 2px solid transparent;
     opacity: 0;
-    transition: opacity 0.3s;
+    transition: opacity 200ms ease-out;
   }
   .loading .ring {
     opacity: 1;

@@ -4,6 +4,7 @@
   import { player } from "$lib/player.svelte";
   import { fade, scale } from "svelte/transition";
   import Controls from "./Controls.svelte";
+  import FluidBackground from "./FluidBackground.svelte";
 
   let { onExit }: { onExit: () => void } = $props();
   const cur = $derived(player.current);
@@ -11,10 +12,10 @@
 </script>
 
 <div class="mini" data-tauri-drag-region>
-  <div class="bg" style:background-image="url({img(cur?.thumb, 120)})"></div>
+  <FluidBackground art={cur?.thumb ?? ""} />
   <div class="art" data-tauri-drag-region>
     {#key cur?.thumb}
-      {#if cur?.thumb}<img src={img(cur.thumb, 200)} alt="" in:scale={{ start: 0.85, duration: 220 }} />{/if}
+      {#if cur?.thumb}<img src={img(cur.thumb, 168)} alt="" loading="lazy" decoding="async" in:scale={{ start: 0.85, duration: 200 }} />{/if}
     {/key}
   </div>
   <div class="meta" data-tauri-drag-region>
@@ -40,14 +41,6 @@
     padding: 0 14px;
     overflow: hidden;
     background: #111;
-  }
-  .bg {
-    position: absolute;
-    inset: -40px;
-    background-size: cover;
-    background-position: center;
-    filter: blur(40px) saturate(1.6) brightness(0.55);
-    pointer-events: none;
   }
   .art {
     position: relative;
@@ -97,6 +90,13 @@
   .exit:hover {
     color: var(--text);
     background: rgba(0, 0, 0, 0.5);
+  }
+  .exit:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .exit:active {
+    transform: scale(0.94);
   }
   .prog {
     position: absolute;

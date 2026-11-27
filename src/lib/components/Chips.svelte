@@ -25,10 +25,6 @@
     font-size: 13.5px;
     font-weight: 550;
     color: var(--text-2);
-    transition:
-      background 0.15s ease-out,
-      color 0.15s ease-out,
-      border-color 0.15s ease-out;
   }
   button:hover {
     background: var(--surface-hover);
