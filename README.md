@@ -1,10 +1,10 @@
 # Music
 
-A lightweight YouTube Music desktop client for Windows, built in Rust + Tauri. It isn't a wrapped website: it streams audio straight into memory and uses about 40 MB of RAM.
+A lightweight YouTube Music desktop client for Windows, built in Rust + Tauri. It isn't a wrapped website: audio streams straight into memory, and the UI is a small native-webview app.
 
 ## Download
 
-**[Download Music for Windows (x64)](https://github.com/aethor1/lightweight-youtube-music/releases/latest/download/Music_0.2.0_x64-setup.exe)**
+**[Download Music for Windows (x64)](https://github.com/aethor1/lightweight-youtube-music/releases/latest/download/Music_0.3.0_x64-setup.exe)**
 
 Run the installer, then pin Music from the Start menu. The installer isn't code-signed, so Windows SmartScreen may warn you. Click **More info → Run anyway**.
 
@@ -19,6 +19,40 @@ Run the installer, then pin Music from the Start menu. The installer isn't code-
 - Mood chips, Quick picks and a Discover page
 - Media keys and the Windows media flyout, a tray icon, and a mini player
 - A local `http://127.0.0.1:47831/now` endpoint (loopback only) with the current song, position and lyrics, for desktop widgets
+
+## Resource usage
+
+> These numbers were only tested on my computer (Windows 11). Yours may differ depending on hardware, display scaling, drivers and your WebView2 version.
+
+The totals cover every process the app uses: `music.exe` plus all of its WebView2 child processes.
+
+| State | CPU | GPU | RAM |
+|---|---|---|---|
+| Idle on Home | ~0.03% | 0% | ~251 MB |
+| Playing, with Now Playing + lyrics open | ~4.75% | 0% | ~350 MB |
+
+Per process, while playing:
+
+| Process | CPU | GPU | RAM |
+|---|---|---|---|
+| music.exe (Rust: audio, streaming, YouTube client) | 0.14% | 0% | 19 MB |
+| WebView2 GPU process | 2.97% | 0% | 201 MB |
+| WebView2 renderer (the UI) | 1.64% | 0% | 77 MB |
+| WebView2 browser + helpers | ~0% | 0% | ~52 MB |
+
+The fetch-ahead playback timings, from the same machine:
+
+| Case | Click → sound |
+|---|---|
+| Next song in the queue | ~4 ms |
+| Song you hovered first | ~0.1–0.2 s |
+| Cold click | ~0.2–0.6 s |
+
+How these were measured:
+- CPU: the processor-time delta over 10 s, divided by the core count.
+- GPU: Windows `GPU Engine` utilization counters.
+- RAM: private bytes.
+- CPU while playing is still being worked on; the target is ≤ 2%.
 
 ## Build from source
 
