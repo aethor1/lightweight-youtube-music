@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronLeft, ChevronRight } from "@lucide/svelte";
+  import { ChevronLeft, ChevronRight, RotateCw } from "@lucide/svelte";
   import { api, artistNames, type Item } from "$lib/api";
   import { open } from "$lib/nav.svelte";
   import { player } from "$lib/player.svelte";
@@ -8,7 +8,18 @@
   import Art from "./Art.svelte";
   import Eq from "./Eq.svelte";
 
-  let { title = "Quick picks", items }: { title?: string; items: Item[] } = $props();
+  let { title = "Quick picks", items, onrefresh }: { title?: string; items: Item[]; onrefresh?: () => Promise<void> } = $props();
+  let refreshing = $state(false);
+  async function refresh() {
+    if (!onrefresh || refreshing) return;
+    refreshing = true;
+    try {
+      await onrefresh();
+      page = 0;
+    } finally {
+      refreshing = false;
+    }
+  }
 
   const ROWS = 4;
   let w = $state(900);
@@ -45,6 +56,9 @@
       <button class="pill" onclick={playAll}>Play all</button>
       <span class="grow"></span>
       <div class="arrows">
+        {#if onrefresh}
+          <button class:spin={refreshing} disabled={refreshing} onclick={refresh} aria-label="Refresh Quick picks"><RotateCw size={16} /></button>
+        {/if}
         <button disabled={page === 0} onclick={() => page--} aria-label="Previous"><ChevronLeft size={18} /></button>
         <button disabled={page >= pages - 1} onclick={() => page++} aria-label="Next"><ChevronRight size={18} /></button>
       </div>
@@ -140,6 +154,18 @@
   .arrows button:disabled {
     opacity: 0.3;
     pointer-events: none;
+  }
+  /* Only spins while a refresh is in flight. */
+  .arrows button.spin {
+    opacity: 1;
+  }
+  .arrows button.spin :global(svg) {
+    animation: turn 0.8s linear infinite;
+  }
+  @keyframes turn {
+    to {
+      transform: rotate(360deg);
+    }
   }
   .pill:focus-visible,
   .arrows button:focus-visible {

@@ -103,6 +103,7 @@ export interface Account {
 export const api = {
   home: (params?: string) => invoke<Page>("home", { params: params ?? null }),
   discover: () => invoke<Page>("discover"),
+  radio: (id: string) => invoke<Item[]>("radio", { id }),
   myPlaylists: () => invoke<Item[]>("my_playlists"),
   createPlaylist: (title: string, videoIds: string[]) => invoke<string>("create_playlist", { title, videoIds }),
   addToPlaylist: (playlistId: string, videoIds: string[]) => invoke<void>("add_to_playlist", { playlistId, videoIds }),

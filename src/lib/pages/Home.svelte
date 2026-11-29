@@ -8,7 +8,7 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { api, type Chip, type Shelf as S } from "$lib/api";
+  import { api, type Chip, type Item, type Shelf as S } from "$lib/api";
   import { greeting, timeBucket } from "$lib/greeting";
   import { ui } from "$lib/ui.svelte";
   import { player } from "$lib/player.svelte";
@@ -90,7 +90,47 @@
   const moods = $derived(
     MOODS.map((m) => chips.find((c) => c.title.trim().toLowerCase() === m)).filter((c): c is Chip => !!c),
   );
-  const qpShelf = $derived(shelves.find((s) => /^quick picks$/i.test(s.title.trim())) ?? shelves.find((s) => s.layout === "list"));
+  const isQp = (s: S) => /^quick picks$/i.test(s.title.trim());
+  const findQp = (list: S[]) => list.find(isQp) ?? list.find((s) => s.layout === "list");
+  const qpShelf = $derived(findQp(shelves));
+
+  // Refresh Quick picks: none of the 20 songs just shown may come back. YouTube often
+  // returns mostly the same picks, so the gaps are filled from radio seeded by them.
+  const TOP = 20;
+  const isTrack = (i: Item) => i.kind === "song" || i.kind === "video";
+  async function refreshPicks() {
+    const old = qpShelf;
+    if (!old) return;
+    const shown = old.items.filter(isTrack).slice(0, TOP);
+    const seen = new Set(shown.map((i) => i.id));
+    const picks: Item[] = [];
+    const add = (list: Item[]) => {
+      for (const it of list) {
+        if (picks.length >= TOP) return;
+        if (isTrack(it) && !seen.has(it.id)) {
+          seen.add(it.id);
+          picks.push(it);
+        }
+      }
+    };
+    try {
+      const p = await api.home(active ?? undefined);
+      const fresh = findQp(p.shelves)?.items ?? [];
+      add(fresh);
+      for (const seed of [...fresh, ...shown].filter(isTrack).slice(0, 4)) {
+        if (picks.length >= TOP) break;
+        add(await api.radio(seed.id));
+      }
+    } catch (e) {
+      ui.notify("Couldn't refresh Quick picks");
+      return;
+    }
+    if (!picks.length || qpShelf !== old) return;
+    const next = { ...old, items: picks };
+    shelves = shelves.map((s) => (s === old ? next : s));
+    const hit = cache.get(active ?? "");
+    if (hit) hit.page = { ...hit.page, shelves: hit.page.shelves.map((s) => (s.title === old.title && s.layout === old.layout ? next : s)) };
+  }
   const rest = $derived(shelves.filter((s) => s !== qpShelf));
 
   async function load(params: string | null = null) {
@@ -191,7 +231,7 @@
     {/if}
     {#if ui.loggedIn}<MyLibrary />{/if}
     <div class="body" class:swapping>
-      {#if qpShelf}<QuickPicks items={qpShelf.items} title={qpShelf.title || "Quick picks"} />{/if}
+      {#if qpShelf}<QuickPicks items={qpShelf.items} title={qpShelf.title || "Quick picks"} onrefresh={refreshPicks} />{/if}
       {#each rest as s, i (s.title + i)}
         <Shelf shelf={s} />
       {/each}

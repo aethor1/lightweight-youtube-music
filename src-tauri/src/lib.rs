@@ -169,6 +169,12 @@ async fn home(st: State<'_, AppState>, params: Option<String>) -> R<Page> {
     st.yt.browse_with("FEmusic_home", params.as_deref()).await.map_err(e)
 }
 
+/// Radio picks seeded by a song (Quick picks refresh fills its gaps from these).
+#[tauri::command]
+async fn radio(st: State<'_, AppState>, id: String) -> R<Vec<Item>> {
+    st.yt.radio(&id).await.map_err(e)
+}
+
 #[tauri::command]
 async fn discover(st: State<'_, AppState>) -> R<Page> {
     catalog::discover(&st.yt).await.map_err(e)
@@ -492,7 +498,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             login, set_cookie, logout, account, home, search, browse, more, get_lyrics, get_palette, player_state, play,
             play_playlist, toggle, next, prev, seek, volume, jump, remove, move_item, enqueue, set_repeat, shuffle,
-            discover, my_playlists, create_playlist, add_to_playlist,
+            discover, radio, my_playlists, create_playlist, add_to_playlist,
             prewarm, queue_more, download, downloads, remove_download, downloads_size, remove_all_downloads,
             clear_cache, get_settings, set_settings
         ])
