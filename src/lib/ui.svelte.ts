@@ -29,3 +29,5 @@ class Ui {
 }
 
 export const ui = new Ui();
+/** macOS: native traffic lights replace the custom window buttons; Cmd works wherever Ctrl does. */
+export const mac = navigator.userAgent.includes("Mac");

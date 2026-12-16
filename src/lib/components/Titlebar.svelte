@@ -3,7 +3,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount } from "svelte";
   import { nav } from "$lib/nav.svelte";
-  import { ui } from "$lib/ui.svelte";
+  import { ui, mac } from "$lib/ui.svelte";
   import AccountMenu from "./AccountMenu.svelte";
 
   let { onPasteCookie }: { onPasteCookie: () => void } = $props();
@@ -24,7 +24,7 @@
   });
 </script>
 
-<div class="titlebar" class:np={ui.nowPlaying} data-tauri-drag-region>
+<div class="titlebar" class:np={ui.nowPlaying} class:mac data-tauri-drag-region>
   {#if !ui.nowPlaying}
     <AccountMenu {onPasteCookie} />
     <div class="navbtns" data-tauri-drag-region>
@@ -46,13 +46,15 @@
       ><Search size={18} /></button
     >
   {/if}
-  <div class="win" data-tauri-drag-region>
-    <button onclick={() => win.minimize()} aria-label="Minimize"><Minus size={16} /></button>
-    <button onclick={() => win.toggleMaximize()} aria-label={maximized ? "Restore window" : "Maximize"}>
-      {#if maximized}<Copy size={13} />{:else}<Square size={13} />{/if}
-    </button>
-    <button class="close" onclick={() => win.close()} aria-label="Close"><X size={17} /></button>
-  </div>
+  {#if !mac}
+    <div class="win" data-tauri-drag-region>
+      <button onclick={() => win.minimize()} aria-label="Minimize"><Minus size={16} /></button>
+      <button onclick={() => win.toggleMaximize()} aria-label={maximized ? "Restore window" : "Maximize"}>
+        {#if maximized}<Copy size={13} />{:else}<Square size={13} />{/if}
+      </button>
+      <button class="close" onclick={() => win.close()} aria-label="Close"><X size={17} /></button>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -68,6 +70,10 @@
     gap: 12px;
     padding-left: 14px;
     background: var(--bg);
+  }
+  /* Room for the native traffic lights (trafficLightPosition in tauri.macos.conf.json). */
+  .titlebar.mac {
+    padding: 0 14px 0 86px;
   }
   .titlebar.np {
     background: transparent;

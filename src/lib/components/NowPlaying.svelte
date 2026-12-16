@@ -6,7 +6,7 @@
   import { img } from "$lib/api";
   import { nav } from "$lib/nav.svelte";
   import { player } from "$lib/player.svelte";
-  import { ui } from "$lib/ui.svelte";
+  import { ui, mac } from "$lib/ui.svelte";
   import Artists from "./Artists.svelte";
   import Controls from "./Controls.svelte";
   import FluidBackground from "./FluidBackground.svelte";
@@ -64,7 +64,7 @@
   <div class="np" class:reduced={settings.s.reduceMotion} in:fade={{ duration: settings.s.reduceMotion ? 0 : 280 }} out:fade={{ duration: settings.s.reduceMotion ? 0 : 200 }}>
     <FluidBackground art={cur?.thumb ?? ""} />
 
-    <div class="top" data-tauri-drag-region>
+    <div class="top" class:mac data-tauri-drag-region>
       <button class="close press" onclick={() => (ui.nowPlaying = false)} aria-label="Close" in:enter|global={{ y: -8, delay: 20 }}>
         <ChevronDown size={22} />
       </button>
@@ -140,6 +140,10 @@
     justify-content: space-between;
     height: 64px;
     padding: 10px 150px 0 24px;
+  }
+  /* Traffic lights on the left instead of window buttons on the right. */
+  .top.mac {
+    padding: 10px 24px 0 86px;
   }
   .close {
     width: 38px;

@@ -2,6 +2,7 @@
   import { Maximize2 } from "@lucide/svelte";
   import { artistNames, img } from "$lib/api";
   import { player } from "$lib/player.svelte";
+  import { mac } from "$lib/ui.svelte";
   import { fade, scale } from "svelte/transition";
   import Controls from "./Controls.svelte";
   import FluidBackground from "./FluidBackground.svelte";
@@ -11,7 +12,7 @@
   const frac = $derived(player.dur > 0 ? Math.min(1, player.pos / player.dur) : 0);
 </script>
 
-<div class="mini" data-tauri-drag-region>
+<div class="mini" class:mac data-tauri-drag-region>
   <FluidBackground art={cur?.thumb ?? ""} />
   <div class="art" data-tauri-drag-region>
     {#key cur?.thumb}
@@ -41,6 +42,10 @@
     padding: 0 14px;
     overflow: hidden;
     background: #111;
+  }
+  /* Traffic lights sit in the top-left gutter. */
+  .mini.mac {
+    padding-left: 80px;
   }
   .art {
     position: relative;
