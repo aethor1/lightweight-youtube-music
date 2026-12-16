@@ -428,18 +428,21 @@ pub fn run() {
                 if let Some(icon) = app.default_window_icon() {
                     let _ = win.set_icon(icon.clone());
                 }
-                if let Ok(hwnd) = win.hwnd() {
-                    let c = ctl.clone();
-                    if let Some(tx) = media::spawn(hwnd.0 as usize, move |a| match a {
-                        media::Action::Play => c.set_playing(true),
-                        media::Action::Pause => c.set_playing(false),
-                        media::Action::Toggle => c.toggle(),
-                        media::Action::Next => c.next(),
-                        media::Action::Prev => c.prev(),
-                        media::Action::Seek(s) => c.seek(s),
-                    }) {
-                        let _ = ctl.media.set(tx);
-                    }
+                // Windows ties SMTC to the window handle; macOS (MPRemoteCommandCenter) needs none.
+                #[cfg(windows)]
+                let hwnd = win.hwnd().ok().map(|h| h.0 as usize);
+                #[cfg(not(windows))]
+                let hwnd = None;
+                let c = ctl.clone();
+                if let Some(tx) = media::spawn(hwnd, move |a| match a {
+                    media::Action::Play => c.set_playing(true),
+                    media::Action::Pause => c.set_playing(false),
+                    media::Action::Toggle => c.toggle(),
+                    media::Action::Next => c.next(),
+                    media::Action::Prev => c.prev(),
+                    media::Action::Seek(s) => c.seek(s),
+                }) {
+                    let _ = ctl.media.set(tx);
                 }
             }
 
@@ -502,8 +505,15 @@ pub fn run() {
             prewarm, queue_more, download, downloads, remove_download, downloads_size, remove_all_downloads,
             clear_cache, get_settings, set_settings
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_app, _ev| {
+            // Dock icon click after close-to-tray hid the window.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _ev {
+                show_main(_app);
+            }
+        });
 }
 
 #[cfg(test)]
