@@ -110,10 +110,14 @@ async fn login(app: AppHandle) -> R<()> {
     }
     let url = Url::parse("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F").unwrap();
     let handle = app.clone();
-    WebviewWindowBuilder::new(&app, "login", WebviewUrl::External(url))
+    let builder = WebviewWindowBuilder::new(&app, "login", WebviewUrl::External(url))
         .title("Sign in")
         .inner_size(480.0, 700.0)
-        .center()
+        .center();
+    // WKWebView's default UA has no Safari token, so music.youtube.com answers "Your browser is deprecated".
+    #[cfg(target_os = "macos")]
+    let builder = builder.user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15");
+    builder
         .on_page_load(move |win, payload| {
             if payload.event() != PageLoadEvent::Finished || payload.url().host_str() != Some("music.youtube.com") {
                 return;
