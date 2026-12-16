@@ -160,6 +160,8 @@
     padding: 12px 12px 16px;
     margin: -12px -12px 0;
     scroll-snap-type: x proximity;
+    /* Snap to the padding edge, not the scrollport edge: WebKit re-snaps on layout and clipped the first card by 12px. */
+    scroll-padding-inline: 12px;
     scrollbar-width: none;
   }
   .grid::-webkit-scrollbar {
