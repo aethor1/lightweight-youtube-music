@@ -1,6 +1,6 @@
 # Music
 
-A lightweight YouTube Music desktop client for Windows, built in Rust + Tauri. It isn't a wrapped website: audio streams straight into memory, and the UI is a small native-webview app.
+A lightweight YouTube Music desktop client for Windows and macOS, built in Rust + Tauri. It isn't a wrapped website: audio streams straight into memory, and the UI is a small native-webview app.
 
 ## Download
 
@@ -17,7 +17,7 @@ Run the installer, then pin Music from the Start menu. The installer isn't code-
 - Create playlists and add songs to them from anywhere
 - Offline downloads, only for the songs or playlists you choose
 - Mood chips, Quick picks and a Discover page
-- Media keys and the Windows media flyout, a tray icon, and a mini player
+- Media keys and the Windows media flyout / macOS Now Playing, a tray (menu bar) icon, and a mini player
 - A local `http://127.0.0.1:47831/now` endpoint (loopback only) with the current song, position and lyrics, for desktop widgets
 
 ## Resource usage
@@ -64,8 +64,20 @@ npm install
 npm run tauri dev               # or: npm run tauri build
 ```
 
+### macOS
+
+Requirements: Node 20+, Rust stable, Xcode command line tools, macOS 11+.
+
+```sh
+npm install
+./scripts/fetch-binaries.sh     # downloads the yt-dlp and deno sidecars
+npm run tauri dev               # or: npm run tauri build
+```
+
+`npm run tauri build` writes `src-tauri/target/release/bundle/macos/Music.app` and a `.dmg` next to it in `bundle/dmg`. The build is ad-hoc signed without the hardened runtime (re-signing yt-dlp with it breaks its bundled Python), and not notarized: it runs on the Mac that built it; on another Mac, open it once, then allow it in System Settings → Privacy & Security → Open Anyway. macOS settings live in `src-tauri/tauri.macos.conf.json` (native traffic lights, app/dmg targets) and are merged over `tauri.conf.json` automatically.
+
 ## Notes
 
-- Your Google session cookie is stored unencrypted in `%LOCALAPPDATA%\app.music.desktop\auth.json`.
+- Your Google session cookie is stored unencrypted in `%LOCALAPPDATA%\app.music.desktop\auth.json` (macOS: `~/Library/Application Support/app.music.desktop/auth.json`).
 - Audio comes from YouTube via InnerTube and [yt-dlp](https://github.com/yt-dlp/yt-dlp), with [deno](https://deno.com) solving YouTube's JS challenges. If YouTube changes something, playback can break until it's fixed.
 - This is not affiliated with YouTube or Google.
