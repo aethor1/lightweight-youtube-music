@@ -47,8 +47,8 @@ const LIKED_ART: &str = "https://misc.scdn.co/liked-songs/liked-songs-300.png";
 
 /// Spotify song -> its YouTube Music match (None: searched, not there), kept so re-imports skip the search.
 /// Versioned: a change to matching gets a new file, so misses the old rules cached are searched again.
-const MATCHES: &str = "spotify_matches_v2.json";
-const OLD_MATCHES: &str = "spotify_matches.json";
+const MATCHES: &str = "spotify_matches_v3.json";
+const OLD_MATCHES: [&str; 2] = ["spotify_matches.json", "spotify_matches_v2.json"];
 
 /// Not a YouTube id: YouTube-only paths (streaming, downloads, radio, playlists) skip these.
 pub fn is_spotify(id: &str) -> bool {
@@ -139,44 +139,55 @@ fn remixer(t: &str) -> Option<String> {
     (!r.is_empty()).then(|| r.to_string())
 }
 
+/// Whether a title is written in Latin letters ("looping the rooms") rather than another script (ループザルーム).
+fn latin(t: &str) -> bool {
+    base_title(t).chars().any(|c| c.is_ascii_alphabetic())
+}
+
 /// The search result that is this song: a Song with the same title and version by one of its artists,
 /// closest in length. Without an artist match (an artist written another way: 柊マグネタイト, Hiiragi
 /// Magnetite) the song with the title and the closest length within 3 s counts, but only if no other
 /// song is as close: one could be a cover. An unknown length isn't held against a candidate.
+/// Last, a title only in another script (ループザルーム for "Looping the Rooms"): the top song counts if it's
+/// by one of the artists, the same version and within 2 s.
 fn best(page: &Page, s: &Song) -> Option<Item> {
     let title = base_title(&s.title);
     let want: Vec<String> = s.artists.iter().map(|a| a.to_lowercase()).filter(|a| !a.is_empty()).collect();
     let secs = (s.ms / 1000) as i64;
-    let cands = page
-        .shelves
-        .iter()
-        .flat_map(|sh| &sh.items)
-        .filter(|i| i.kind == Kind::Song && same_version(&s.title, &i.title))
+    // A guest credited only in the title counts too: "Chu♡Chu♡Chu (feat. TaSk)". Only the feat. part,
+    // not "(Originally Performed By …)".
+    let by_artist = |i: &Item| {
+        let lower = i.title.to_lowercase();
+        let feat = lower.split_once("feat.").or_else(|| lower.split_once("ft.")).map_or("", |(_, f)| f);
+        let names = format!("{} {feat}", i.artists.iter().map(|a| a.name.to_lowercase()).collect::<Vec<_>>().join(", "));
+        want.iter().any(|w| names.contains(w.as_str()))
+    };
+    let songs = || page.shelves.iter().flat_map(|sh| &sh.items).filter(|i| i.kind == Kind::Song && same_version(&s.title, &i.title));
+    let cands = songs()
         .filter_map(|i| {
             let part = title_part(&i.title, &title)?;
-            // A guest credited only in the title counts too: "Chu♡Chu♡Chu (feat. TaSk)". Only the feat. part,
-            // not "(Originally Performed By …)".
-            let lower = i.title.to_lowercase();
-            let feat = lower.split_once("feat.").or_else(|| lower.split_once("ft.")).map_or("", |(_, f)| f);
-            let names = format!("{} {feat}", i.artists.iter().map(|a| a.name.to_lowercase()).collect::<Vec<_>>().join(", "));
-            let artist = want.iter().any(|w| names.contains(w.as_str()));
             let near = i.duration.map(|d| (d as i64 - secs).abs() <= 3);
-            Some((artist, near, part, i))
+            Some((by_artist(i), near, part, i))
         })
         .collect::<Vec<_>>();
     if let Some(c) = cands.iter().filter(|c| c.0).min_by_key(|c| (c.1 == Some(false), c.2)) {
         return Some(c.3.clone());
     }
     let off = |i: &Item| i.duration.map_or(i64::MAX, |d| (d as i64 - secs).abs());
-    let closest = cands.iter().filter(|c| c.1 == Some(true)).map(|c| off(c.3)).min()?;
-    let mut tied = cands.iter().filter(|c| c.1 == Some(true) && off(c.3) == closest);
-    let pick = tied.next()?;
-    tied.next().is_none().then(|| pick.3.clone())
+    if let Some(closest) = cands.iter().filter(|c| c.1 == Some(true)).map(|c| off(c.3)).min() {
+        let mut tied = cands.iter().filter(|c| c.1 == Some(true) && off(c.3) == closest);
+        let pick = tied.next()?;
+        return tied.next().is_none().then(|| pick.3.clone());
+    }
+    let top = page.shelves.iter().flat_map(|sh| &sh.items).find(|i| i.kind == Kind::Song)?;
+    (same_version(&s.title, &top.title) && latin(&top.title) != latin(&s.title) && by_artist(top) && off(top) <= 2).then(|| top.clone())
 }
 
 async fn import(yt: &Arc<Yt>, dir: &Path, list: List) -> Result<Page> {
     let path = dir.join(MATCHES);
-    let _ = std::fs::remove_file(dir.join(OLD_MATCHES));
+    for old in OLD_MATCHES {
+        let _ = std::fs::remove_file(dir.join(old));
+    }
     let mut matches: HashMap<String, Option<Item>> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
 
     // Search what isn't matched yet, a few at a time so YouTube Music doesn't throttle us.
@@ -518,6 +529,23 @@ mod tests {
         };
         let s = Song { title: "kyu-kurarin".into(), artists: vec!["Iyowa".into()], ms: 217_090, ..Default::default() };
         assert_eq!(best(&page, &s).unwrap().id, "song");
+    }
+
+    #[test]
+    fn a_title_only_in_another_script_matches_the_top_song_by_the_artist() {
+        // Real songs-only search rows for Spotify's "Looping the Rooms (feat. HATSUNE MIKU)" by rusino (2:15).
+        let row = |id: &str, title: &str, artist: &str, secs: u32| Item { kind: Kind::Song, id: id.into(), title: title.into(), artists: vec![Link { name: artist.into(), id: None }], duration: Some(secs), ..Default::default() };
+        let page = |items| Page { shelves: vec![Shelf { items, ..Default::default() }], ..Default::default() };
+        let s = |title: &str, ms| Song { title: title.into(), artists: vec!["rusino".into(), "HATSUNE MIKU".into()], ms, ..Default::default() };
+        let found = page(vec![row("song", "ループザルーム (feat. Hatsune Miku)", "rusino", 135), row("other", "Static", "Shuu Sakurai", 244)]);
+        assert_eq!(best(&found, &s("Looping the Rooms (feat. HATSUNE MIKU)", 135_384)).unwrap().id, "song");
+        assert!(best(&found, &s("Looping the Rooms (feat. HATSUNE MIKU)", 140_000)).is_none(), "another length");
+        assert!(best(&found, &s("Looping the Rooms (feat. HATSUNE MIKU) - Slowed", 135_384)).is_none(), "another version");
+        // Not when it isn't the top song, nor when both titles are in Latin letters (another song by them).
+        let second = page(vec![row("other", "Static", "Shuu Sakurai", 244), row("song", "ループザルーム (feat. Hatsune Miku)", "rusino", 135)]);
+        assert!(best(&second, &s("Looping the Rooms (feat. HATSUNE MIKU)", 135_384)).is_none());
+        let latin = page(vec![row("other", "Lambent Aria", "rusino", 135)]);
+        assert!(best(&latin, &s("Looping the Rooms (feat. HATSUNE MIKU)", 135_384)).is_none());
     }
 
     #[test]
