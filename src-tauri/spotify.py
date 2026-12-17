@@ -69,10 +69,13 @@ async def run(cmd, arg):
     async with Private.from_cookies(cookie) as account:
         if cmd == "playlists":
             saved = [i async for i in account.library.items() if i.kind == "playlist"]
-            thumbs = await covers(Catalogue(account.session), [i.uri for i in saved])
+            # A Catalogue must be entered even when it borrows the account's session.
+            async with Catalogue(account.session) as catalogue:
+                thumbs = await covers(catalogue, [i.uri for i in saved])
             return [{"uri": i.uri, "name": i.name, "thumb": t} for i, t in zip(saved, thumbs)]
         if cmd == "tracks":
-            return await playlist(Catalogue(account.session), arg)
+            async with Catalogue(account.session) as catalogue:
+                return await playlist(catalogue, arg)
         if cmd == "liked":
             songs = [song(s.track, s.track.duration) async for page in account.liked_tracks.pages() for s in page if s.track]
             return {"name": "Liked Songs", "thumb": None, "songs": songs}
