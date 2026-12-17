@@ -4,7 +4,7 @@ One-shot: prints JSON to stdout and exits, so it costs nothing while music plays
 Read-only: never calls SpotAPI's write operations. SPOTIFY_COOKIE (env, never argv)
 holds the user's spotify.com cookies.
 
-  spotify playlists      -> [{"uri", "name"}]               (needs SPOTIFY_COOKIE)
+  spotify playlists      -> [{"uri", "name", "thumb"}]        (needs SPOTIFY_COOKIE)
   spotify tracks <uri>   -> {"name", "thumb", "songs": [{"uri", "title", "artists", "ms", "thumb"}]}
   spotify liked          -> {"name", "thumb", "songs": [...]}  (needs SPOTIFY_COOKIE)
 """
@@ -36,11 +36,29 @@ def song(track, duration):
     }
 
 
+def cover(meta):
+    images = [s.url for i in (meta.images.items if meta.images else []) for s in i.sources]
+    return images[0] if images else None
+
+
 async def playlist(catalogue, uri):
     meta = await catalogue.get_playlist(uri)
-    images = [s.url for i in (meta.images.items if meta.images else []) for s in i.sources]
     songs = [song(t, t.track_duration) async for page in catalogue.get_playlist_tracks(uri) for t in page]
-    return {"name": meta.name, "thumb": images[0] if images else None, "songs": songs}
+    return {"name": meta.name, "thumb": cover(meta), "songs": songs}
+
+
+async def covers(catalogue, uris):
+    """Playlist covers, a few requests at a time; a playlist that fails just has none."""
+    gate = asyncio.Semaphore(8)
+
+    async def one(uri):
+        async with gate:
+            try:
+                return cover(await catalogue.get_playlist(uri))
+            except Exception:
+                return None
+
+    return await asyncio.gather(*(one(u) for u in uris))
 
 
 async def run(cmd, arg):
@@ -50,7 +68,9 @@ async def run(cmd, arg):
             return await playlist(catalogue, arg)
     async with Private.from_cookies(cookie) as account:
         if cmd == "playlists":
-            return [{"uri": i.uri, "name": i.name} async for i in account.library.items() if i.kind == "playlist"]
+            saved = [i async for i in account.library.items() if i.kind == "playlist"]
+            thumbs = await covers(Catalogue(account.session), [i.uri for i in saved])
+            return [{"uri": i.uri, "name": i.name, "thumb": t} for i, t in zip(saved, thumbs)]
         if cmd == "tracks":
             return await playlist(Catalogue(account.session), arg)
         if cmd == "liked":

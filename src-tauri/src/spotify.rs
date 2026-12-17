@@ -30,7 +30,12 @@ struct List {
 struct Saved {
     uri: String,
     name: String,
+    #[serde(default)]
+    thumb: Option<String>,
 }
+
+/// Spotify's own Liked Songs artwork.
+const LIKED_ART: &str = "https://misc.scdn.co/liked-songs/liked-songs-300.png";
 
 /// Spotify song -> its YouTube Music match (None: searched, not there), kept so re-imports skip the search.
 const MATCHES: &str = "spotify_matches.json";
@@ -45,7 +50,10 @@ pub async fn browse(dir: &Path, id: &str) -> Result<Page> {
     let yt = &Arc::new(Yt::new());
     match id {
         "spotify:library" => library(dir).await,
-        "spotify:liked" => import(yt, dir, sidecar(dir, &["liked"]).await?).await,
+        "spotify:liked" => {
+            let list: List = sidecar(dir, &["liked"]).await?;
+            import(yt, dir, List { thumb: Some(LIKED_ART.into()), ..list }).await
+        }
         _ => import(yt, dir, sidecar(dir, &["tracks", id]).await?).await,
     }
 }
@@ -70,8 +78,10 @@ async fn sidecar<T: DeserializeOwned>(dir: &Path, args: &[&str]) -> Result<T> {
 
 async fn library(dir: &Path) -> Result<Page> {
     let saved: Vec<Saved> = sidecar(dir, &["playlists"]).await?;
-    let card = |id: String, title: String| Item { kind: Kind::Playlist, id, title, subtitle: "Spotify".into(), ..Default::default() };
-    let items = std::iter::once(card("spotify:liked".into(), "Liked Songs".into())).chain(saved.into_iter().map(|p| card(p.uri, p.name))).collect();
+    let card = |id: String, title: String, thumb: Option<String>| Item { kind: Kind::Playlist, id, title, subtitle: "Spotify".into(), thumb, ..Default::default() };
+    let items = std::iter::once(card("spotify:liked".into(), "Liked Songs".into(), Some(LIKED_ART.into())))
+        .chain(saved.into_iter().map(|p| card(p.uri, p.name, p.thumb)))
+        .collect();
     Ok(Page { shelves: vec![Shelf { layout: "grid".into(), items, ..Default::default() }], ..Default::default() })
 }
 
