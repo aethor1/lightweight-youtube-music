@@ -19,6 +19,8 @@ class Ui {
   pastGreeting = $state(false);
   /** A playlist row just removed (its `entry`): the open page drops it. */
   removedEntry = $state<string | null>(null);
+  /** Bumped after renaming or deleting a playlist: Library and Home re-read your playlists. */
+  libraryRev = $state(0);
 
   private tid = 0;
   notify(text: string) {

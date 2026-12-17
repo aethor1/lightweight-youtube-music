@@ -37,6 +37,7 @@
   $effect(() => {
     if (!ui.loggedIn && !spotify) return;
     void reload;
+    void ui.libraryRev;
     const t = tabs[ti];
     page = null;
     err = "";

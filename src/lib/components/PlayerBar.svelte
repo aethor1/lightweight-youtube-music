@@ -55,8 +55,8 @@
 
   <div class="right">
     {#if likes.can(cur)}
-      {@const on = likes.of(cur)}
-      <button class="icon press" class:on onclick={() => likes.toggle(cur)} title={on ? "Remove from Liked music" : "Like"} aria-pressed={on}>
+      {@const on = likes.of(cur) === "LIKE"}
+      <button class="icon press" class:on onclick={() => likes.set(cur, on ? "INDIFFERENT" : "LIKE")} title={on ? "Remove from Liked music" : "Like"} aria-pressed={on}>
         <Heart size={18} fill={on ? "currentColor" : "none"} />
       </button>
     {/if}

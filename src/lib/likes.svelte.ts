@@ -1,42 +1,46 @@
 import { SvelteMap } from "svelte/reactivity";
-import { api, type Item } from "./api";
+import { api, type Item, type Rating } from "./api";
 import { forgetBrowse } from "./nav.svelte";
+import { player } from "./player.svelte";
 import { ui } from "./ui.svelte";
 
-/** YouTube Music likes known this session: read from YouTube Music, or changed here. */
+/** YouTube Music likes and dislikes known this session: read from YouTube Music, or changed here. */
 class Likes {
-  private known = new SvelteMap<string, boolean>();
+  private known = new SvelteMap<string, Rating>();
 
-  /** Spotify-only songs live outside YouTube Music, so they can't be liked there. */
+  /** Spotify-only songs live outside YouTube Music, so they can't be rated there. */
   can(it: Item | null | undefined): it is Item {
     return !!it && ui.loggedIn && (it.kind === "song" || it.kind === "video") && !it.id.startsWith("spotify:");
   }
 
-  of(it: Item) {
-    return this.known.get(it.id) ?? it.liked ?? false;
+  of(it: Item): Rating {
+    return this.known.get(it.id) ?? it.rating ?? "INDIFFERENT";
   }
 
-  /** The playing song: rows only say "liked" for sure, so ask YouTube Music once. */
+  /** The playing song: rows only carry a rating when there is one, so ask YouTube Music once. */
   async check(id: string) {
     if (this.known.has(id)) return;
     try {
-      this.known.set(id, await api.liked(id));
+      this.known.set(id, await api.rating(id));
     } catch {
-      /* unknown: shows as not liked */
+      /* unknown: shows as unrated */
     }
   }
 
-  async toggle(it: Item) {
-    const on = !this.of(it);
-    this.known.set(it.id, on);
+  async set(it: Item, r: Rating) {
+    const was = this.of(it);
+    if (was === r) return;
+    this.known.set(it.id, r);
     try {
-      await api.like(it.id, on);
+      await api.rate(it.id, r);
       forgetBrowse("VLLM");
-      // Unliking on the Liked music page takes the row away.
-      if (!on && it.entry?.startsWith("LM|")) ui.removedEntry = it.entry;
-      ui.notify(on ? "Added to Liked music" : "Removed from Liked music");
+      // No longer liked on the Liked music page: the row goes.
+      if (was === "LIKE" && it.entry?.startsWith("LM|")) ui.removedEntry = it.entry;
+      // As in YouTube Music, disliking the playing song skips it.
+      if (r === "DISLIKE" && player.current?.id === it.id) player.next();
+      ui.notify(r === "LIKE" ? "Added to Liked music" : r === "DISLIKE" ? "Disliked" : was === "LIKE" ? "Removed from Liked music" : "Dislike removed");
     } catch (e) {
-      this.known.set(it.id, !on);
+      this.known.set(it.id, was);
       ui.notify(String(e));
     }
   }

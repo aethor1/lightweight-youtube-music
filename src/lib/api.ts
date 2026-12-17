@@ -46,9 +46,11 @@ export interface Item {
   playlistId: string | null;
   /** A row of a playlist: "playlistId|setVideoId", what removing that row needs. */
   entry?: string | null;
-  /** true when YouTube Music says you liked it; null when not known. */
-  liked?: boolean | null;
+  /** "LIKE" or "DISLIKE" when YouTube Music says so; null when not known. */
+  rating?: Rating | null;
 }
+
+export type Rating = "LIKE" | "DISLIKE" | "INDIFFERENT";
 
 export interface Shelf {
   title: string;
@@ -110,8 +112,10 @@ export const api = {
   discover: () => invoke<Page>("discover"),
   radio: (id: string) => invoke<Item[]>("radio", { id }),
   myPlaylists: () => invoke<Item[]>("my_playlists"),
-  like: (id: string, on: boolean) => invoke<void>("like", { id, on }),
-  liked: (id: string) => invoke<boolean>("liked", { id }),
+  rate: (id: string, rating: Rating) => invoke<void>("rate", { id, rating }),
+  rating: (id: string) => invoke<Rating>("rating", { id }),
+  renamePlaylist: (playlistId: string, name: string) => invoke<void>("rename_playlist", { playlistId, name }),
+  deletePlaylist: (playlistId: string) => invoke<void>("delete_playlist", { playlistId }),
   removeFromPlaylist: (entry: string, videoId: string) => invoke<void>("remove_from_playlist", { entry, videoId }),
   createPlaylist: (title: string, videoIds: string[]) => invoke<string>("create_playlist", { title, videoIds }),
   addToPlaylist: (playlistId: string, videoIds: string[]) => invoke<void>("add_to_playlist", { playlistId, videoIds }),

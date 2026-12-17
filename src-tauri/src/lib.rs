@@ -236,20 +236,31 @@ async fn create_playlist(st: State<'_, AppState>, title: String, video_ids: Vec<
     catalog::create_playlist(&st.yt, &title, &ids).await.map_err(e)
 }
 
+/// `rating`: "LIKE", "DISLIKE" or "INDIFFERENT" (clear).
 #[tauri::command]
-async fn like(st: State<'_, AppState>, id: String, on: bool) -> R<()> {
+async fn rate(st: State<'_, AppState>, id: String, rating: String) -> R<()> {
     if spotify::is_spotify(&id) {
-        return Err("Spotify songs can't be liked on YouTube Music".into());
+        return Err("Spotify songs can't be rated on YouTube Music".into());
     }
-    catalog::like(&st.yt, &id, on).await.map_err(e)
+    catalog::rate(&st.yt, &id, &rating).await.map_err(e)
 }
 
 #[tauri::command]
-async fn liked(st: State<'_, AppState>, id: String) -> R<bool> {
+async fn rating(st: State<'_, AppState>, id: String) -> R<String> {
     if spotify::is_spotify(&id) {
-        return Ok(false);
+        return Ok("INDIFFERENT".into());
     }
-    catalog::liked(&st.yt, &id).await.map_err(e)
+    catalog::rating(&st.yt, &id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn rename_playlist(st: State<'_, AppState>, playlist_id: String, name: String) -> R<()> {
+    catalog::rename_playlist(&st.yt, &playlist_id, &name).await.map_err(e)
+}
+
+#[tauri::command]
+async fn delete_playlist(st: State<'_, AppState>, playlist_id: String) -> R<()> {
+    catalog::delete_playlist(&st.yt, &playlist_id).await.map_err(e)
 }
 
 #[tauri::command]
@@ -573,7 +584,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             login, spotify_login, set_cookie, logout, account, home, search, browse, more, get_lyrics, get_palette, player_state, play,
             play_playlist, toggle, next, prev, seek, volume, jump, remove, move_item, enqueue, set_repeat, shuffle,
-            discover, radio, my_playlists, create_playlist, add_to_playlist, like, liked, remove_from_playlist,
+            discover, radio, my_playlists, create_playlist, add_to_playlist, rate, rating, remove_from_playlist,
+            rename_playlist, delete_playlist,
             prewarm, queue_more, download, downloads, remove_download, downloads_size, remove_all_downloads,
             clear_cache, get_settings, set_settings
         ])

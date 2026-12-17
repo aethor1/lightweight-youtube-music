@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Disc3, Download, Heart, HeartOff, ListEnd, ListMinus, ListPlus, ListStart, Play, Shuffle, Trash2, User } from "@lucide/svelte";
+  import { Disc3, Download, Heart, HeartOff, ListEnd, ListMinus, ListPlus, ListStart, Pencil, Play, Shuffle, ThumbsDown, Trash2, User } from "@lucide/svelte";
   import { likes } from "$lib/likes.svelte";
   import { api } from "$lib/api";
   import { downloads } from "$lib/downloads.svelte";
@@ -40,7 +40,7 @@
   function onkey(e: KeyboardEvent) {
     if (!ui.menu) return;
     if (e.key === "Escape") close();
-    else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && el) {
+    else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && el && !(e.target instanceof HTMLInputElement)) {
       e.preventDefault();
       const bs = [...el.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
       const i = bs.indexOf(document.activeElement as HTMLButtonElement);
@@ -53,15 +53,36 @@
   const coll = $derived(it?.kind === "album" || it?.kind === "playlist");
   const artist = $derived(it?.artists.find((a) => a.id));
 
-  // "Remove from this playlist" only on playlists you own (asked each time: you may have just made one).
+  // The playlist a row belongs to, or the playlist itself: editing is offered only on ones you own
+  // (asked each time the menu opens: you may have just made one).
+  const list = $derived(it?.entry?.split("|")[0] ?? (it?.kind === "playlist" ? (it.playlistId ?? it.id.replace(/^VL/, "")) : null));
   let owned = $state(false);
+  let renaming = $state(false);
+  let name = $state("");
+  let confirmDelete = $state(false);
   $effect(() => {
-    const entry = it?.entry;
-    owned = false;
-    if (!entry || !ui.loggedIn) return;
-    const list = entry.split("|")[0];
-    api.myPlaylists().then((ls) => (owned = it?.entry === entry && ls.some((l) => l.playlistId === list))).catch(() => {});
+    const l = list;
+    owned = renaming = confirmDelete = false;
+    if (!l || !ui.loggedIn || l.startsWith("spotify:")) return;
+    api.myPlaylists().then((ls) => (owned = list === l && ls.some((p) => p.playlistId === l))).catch(() => {});
   });
+  // YouTube Music reads back a few seconds behind an edit: re-read your playlists after that.
+  function playlistsChanged(id: string) {
+    forgetBrowse("FEmusic_liked_playlists");
+    forgetBrowse(id);
+    setTimeout(() => ui.libraryRev++, 3000);
+  }
+  async function renameList(x: NonNullable<typeof it>, l: string, to: string) {
+    await api.renamePlaylist(l, to);
+    playlistsChanged(x.id);
+    ui.notify("Playlist renamed");
+  }
+  async function deleteList(x: NonNullable<typeof it>, l: string) {
+    await api.deletePlaylist(l);
+    playlistsChanged(x.id);
+    if (nav.route.name === "browse" && nav.route.id === x.id) nav.back();
+    ui.notify("Playlist deleted");
+  }
   async function removeRow(x: NonNullable<typeof it>) {
     await api.removeFromPlaylist(x.entry!, x.id);
     forgetBrowse(`VL${x.entry!.split("|")[0]}`);
@@ -96,10 +117,16 @@
         <button role="menuitem" onclick={run(() => removeRow(it))}><ListMinus size={15} /> Remove from this playlist</button>
       {/if}
       {#if likes.can(it)}
-        {#if likes.of(it)}
-          <button role="menuitem" onclick={run(() => likes.toggle(it))}><HeartOff size={15} /> Remove from Liked music</button>
+        {@const r = likes.of(it)}
+        {#if r === "LIKE"}
+          <button role="menuitem" onclick={run(() => likes.set(it, "INDIFFERENT"))}><HeartOff size={15} /> Remove from Liked music</button>
         {:else}
-          <button role="menuitem" onclick={run(() => likes.toggle(it))}><Heart size={15} /> Like</button>
+          <button role="menuitem" onclick={run(() => likes.set(it, "LIKE"))}><Heart size={15} /> Like</button>
+        {/if}
+        {#if r === "DISLIKE"}
+          <button role="menuitem" onclick={run(() => likes.set(it, "INDIFFERENT"))}><ThumbsDown size={15} /> Remove dislike</button>
+        {:else}
+          <button role="menuitem" onclick={run(() => likes.set(it, "DISLIKE"))}><ThumbsDown size={15} /> Dislike</button>
         {/if}
       {/if}
       {#if artist || it.album?.id}<div class="sep"></div>{/if}
@@ -127,6 +154,23 @@
           })}><ListEnd size={15} /> Add to queue</button
         >
         <button role="menuitem" onclick={run(() => saveAsPlaylist(it))}><ListPlus size={15} /> Save as new playlist</button>
+        {#if owned && list}
+          {@const l = list}
+          <div class="sep"></div>
+          {#if renaming}
+            <form class="rename" onsubmit={(e) => (e.preventDefault(), name.trim() && run(() => renameList(it, l, name))())}>
+              <input bind:value={name} aria-label="Playlist name" {@attach (n) => n.select()} />
+              <button type="submit" disabled={!name.trim()}>Save</button>
+            </form>
+          {:else}
+            <button role="menuitem" onclick={() => ((name = it.title), (renaming = true))}><Pencil size={15} /> Rename…</button>
+          {/if}
+          {#if confirmDelete}
+            <button role="menuitem" class="danger" onclick={run(() => deleteList(it, l))}><Trash2 size={15} /> Click again to delete</button>
+          {:else}
+            <button role="menuitem" onclick={() => (confirmDelete = true)}><Trash2 size={15} /> Delete playlist</button>
+          {/if}
+        {/if}
         <div class="sep"></div>
         <button role="menuitem" onclick={run(() => it && downloads.addAll(it))}><Download size={15} /> Download</button>
       {/if}
@@ -154,6 +198,29 @@
     border: 1px solid rgba(255, 255, 255, 0.1);
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
     transform-origin: top left;
+  }
+  .rename {
+    display: flex;
+    gap: 6px;
+    padding: 4px;
+  }
+  .rename input {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text);
+    font-size: 13.5px;
+  }
+  .menu .rename button {
+    width: auto;
+    min-height: 32px;
+    font-weight: 600;
+  }
+  .menu .danger {
+    color: #ff6b7d;
   }
   .head {
     padding: 8px 10px 6px;

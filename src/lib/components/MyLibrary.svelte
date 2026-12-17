@@ -24,6 +24,7 @@
 
   $effect(() => {
     void ui.loggedIn;
+    void ui.libraryRev;
     items = null;
     err = false;
     cachedBrowse("FEmusic_liked_playlists")
