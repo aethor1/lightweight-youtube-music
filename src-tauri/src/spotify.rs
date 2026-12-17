@@ -6,7 +6,15 @@
 use crate::{models::*, resolver, yt::Yt};
 use anyhow::{anyhow, bail, Result};
 use serde::{de::DeserializeOwned, Deserialize};
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 #[derive(Deserialize, Clone, Default)]
 struct Song {
@@ -245,13 +253,129 @@ async fn osa(script: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// Plays `uri` in the Spotify app (launching it) and returns once it's really that song: right after
+/// Musically opened the Spotify app (so it closes it again), and a count bumped whenever Musically wants
+/// the app (a song starts there, or one is up next), so a pending close knows to leave it open.
+static LAUNCHED: AtomicBool = AtomicBool::new(false);
+static PLAYS: AtomicU64 = AtomicU64::new(0);
+/// Opening, starting a song and closing the app take turns, so a close can't land mid-open.
+static APP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// After a Spotify song, how long Musically waits before closing the app (skipping back reuses it).
+const GRACE: Duration = Duration::from_secs(3);
+/// How long an app opened ahead for an up-next song stays open if that song never starts.
+const IDLE: Duration = Duration::from_secs(60);
+
+async fn running() -> bool {
+    osa(r#"return application "Spotify" is running"#).await.is_ok_and(|r| r == "true")
+}
+
+/// Opens the Spotify app if it's closed, in the background (`open -gj`). True if it opened it.
+async fn ensure_running() -> bool {
+    if running().await {
+        return false;
+    }
+    let _ = tokio::process::Command::new("open").args(["-g", "-j", "-a", "Spotify"]).status().await;
+    LAUNCHED.store(true, Ordering::SeqCst);
+    true
+}
+
+/// Closes the app if Musically opened it and nothing wanted it since `plays`; waits until it's gone,
+/// so an open right after starts it afresh (hidden) instead of finding it mid-quit.
+async fn close_unless_wanted(plays: u64) {
+    let _app = APP.lock().await;
+    if PLAYS.load(Ordering::SeqCst) != plays || !LAUNCHED.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    command("quit").await;
+    for _ in 0..40 {
+        if !running().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+const SPOTIFY_ID: &str = "com.spotify.client";
+
+/// The app you're in, by bundle id.
+async fn front_app() -> String {
+    let js = "ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier.js";
+    let out = tokio::process::Command::new("osascript").args(["-l", "JavaScript", "-e", js]).output().await;
+    out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+}
+
+/// Spotify shows its window and takes focus as it opens and whenever it's told to play, even when opened
+/// hidden. For 6 s this hides it each time it shows and gives focus back to `you` (the app you were in),
+/// through NSRunningApplication via JavaScript for Automation: no permission needed. Not when you were in
+/// Spotify yourself. Hiding it lets macOS pick the next app (often Finder), so for 2 s after a hide,
+/// focus anywhere but `you` goes back to `you`.
+fn keep_hidden(you: &str) {
+    if you == SPOTIFY_ID || !you.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+        return;
+    }
+    let js = format!(
+        r#"ObjC.import("AppKit");
+const first = (id) => {{ const a = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(id); return a.count > 0 ? a.objectAtIndex(0) : null; }};
+let hid = -99;
+for (let i = 0; i < 24; i++) {{ const s = first("{SPOTIFY_ID}"), you = first("{you}");
+  if (s && !s.hidden) {{ s.hide; hid = i; }}
+  if (you && !you.active && i - hid <= 8) you.activateWithOptions(0);
+  delay(0.25); }}"#
+    );
+    if let Ok(mut child) = tokio::process::Command::new("osascript").args(["-l", "JavaScript", "-e", &js]).spawn() {
+        tauri::async_runtime::spawn(async move { child.wait().await });
+    }
+}
+
+/// A Spotify-only song is up next: open the app now, hidden, so it's ready when that song starts.
+/// Closed again if the song doesn't start within `IDLE` (the queue changed, or you paused).
+pub async fn open_ahead() {
+    let plays = PLAYS.fetch_add(1, Ordering::SeqCst) + 1;
+    {
+        let _app = APP.lock().await;
+        let you = front_app().await;
+        if ensure_running().await {
+            keep_hidden(&you);
+        }
+    }
+    tokio::time::sleep(IDLE).await;
+    close_unless_wanted(plays).await;
+}
+
+/// The next song isn't in Spotify: pause it, and if Musically opened it, close it so it stops using memory.
+pub async fn release() {
+    let plays = PLAYS.load(Ordering::SeqCst);
+    {
+        let _app = APP.lock().await;
+        if PLAYS.load(Ordering::SeqCst) != plays {
+            return; // a Spotify song started meanwhile: don't pause it
+        }
+        command("pause").await;
+    }
+    tokio::time::sleep(GRACE).await;
+    close_unless_wanted(plays).await;
+}
+
+/// Musically is quitting: close Spotify if Musically opened it, else just pause it if it was playing for us.
+pub async fn release_now(playing_ours: bool) {
+    if LAUNCHED.swap(false, Ordering::SeqCst) {
+        command("quit").await;
+    } else if playing_ours {
+        command("pause").await;
+    }
+}
+
+/// Plays `uri` in the Spotify app (opening it hidden) and returns once it's really that song: right after
 /// launch Spotify drops or replaces the request, and a free account may play an ad first.
 /// Gives up (Ok(false)) as soon as `wanted` says the song was skipped meanwhile.
 pub async fn play(uri: &str, wanted: impl Fn() -> bool) -> Result<bool> {
     if uri.is_empty() || !uri.chars().all(|c| c.is_ascii_alphanumeric() || c == ':') {
         bail!("not a Spotify song");
     }
+    PLAYS.fetch_add(1, Ordering::SeqCst);
+    let _app = APP.lock().await;
+    let you = front_app().await;
+    ensure_running().await;
+    keep_hidden(&you);
     for i in 0..60 {
         if !wanted() {
             return Ok(false);
@@ -266,6 +390,9 @@ pub async fn play(uri: &str, wanted: impl Fn() -> bool) -> Result<bool> {
             return Ok(true);
         }
         if i % 3 == 0 && !cur.starts_with("spotify:ad:") {
+            if i > 0 {
+                keep_hidden(&you);
+            }
             let _ = osa(&format!(r#"tell application "Spotify" to play track "{uri}""#)).await;
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -304,6 +431,9 @@ pub fn parse(line: &str) -> Option<Now> {
 
 /// `pause`, `play`, `set player position to 30`, ... Does nothing if Spotify isn't running.
 pub async fn command(c: &str) {
+    if c == "play" {
+        keep_hidden(&front_app().await);
+    }
     let _ = osa(&format!(r#"if application "Spotify" is running then tell application "Spotify" to {c}"#)).await;
 }
 
@@ -490,5 +620,63 @@ mod spotify_app_control {
         assert!(!play("spotify:track:3UAB5IGVkLgBHxn5vzEn2w", || false).await.unwrap());
         assert!(t.elapsed().as_millis() < 100);
         command("pause").await;
+    }
+}
+
+// Drives the real Spotify app (opens it, plays a muted song, closes it): run only on purpose.
+#[cfg(test)]
+mod spotify_app_hidden {
+    use super::*;
+    fn front() -> String {
+        let asn = String::from_utf8(std::process::Command::new("lsappinfo").arg("front").output().unwrap().stdout).unwrap();
+        let info = String::from_utf8(std::process::Command::new("lsappinfo").args(["info", "-only", "name", asn.trim()]).output().unwrap().stdout).unwrap();
+        info.split('"').nth(1).unwrap_or_default().to_string()
+    }
+    async fn hidden() -> String {
+        let js = r#"ObjC.import("AppKit"); const a = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.spotify.client"); a.count > 0 ? String(a.objectAtIndex(0).hidden) : "closed""#;
+        String::from_utf8(tokio::process::Command::new("osascript").args(["-l", "JavaScript", "-e", js]).output().await.unwrap().stdout).unwrap().trim().to_string()
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn opens_ahead_hidden_and_closes_when_done() {
+        let before = front();
+        assert!(!running().await, "close Spotify first");
+        tokio::spawn(open_ahead());
+        // Muted before it plays anything. Not asked before open_ahead() has opened it (a `tell` would open
+        // it itself), nor before it has loaded its player (it reports volume 0 until then).
+        let mut vol = String::new();
+        for _ in 0..60 {
+            let state = if LAUNCHED.load(Ordering::SeqCst) {
+                osa(r#"if application "Spotify" is running then tell application "Spotify" to return player state as string"#).await.unwrap_or_default()
+            } else {
+                String::new()
+            };
+            if state == "paused" {
+                vol = osa(r#"tell application "Spotify" to return sound volume"#).await.unwrap();
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        eprintln!("volume {vol}");
+        assert!(!vol.is_empty() && vol != "0", "volume {vol:?}");
+        command("set sound volume to 0").await;
+        let check = |what: &'static str| {
+            let before = before.clone();
+            async move {
+                for t in 1..=4 {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    let (f, h) = (front(), hidden().await);
+                    eprintln!("{what} t={t}s: front {f:?} (was {before:?}), Spotify hidden {h}");
+                    assert_eq!((f.as_str(), h.as_str()), (before.as_str(), "true"));
+                }
+            }
+        };
+        check("opened ahead").await;
+        assert!(play("spotify:track:72wehM3q2RVZb4XLmAkyTr", || true).await.unwrap());
+        check("playing").await;
+        command(&format!("set sound volume to {vol}")).await;
+        release().await;
+        assert!(!running().await, "Spotify still open after release");
+        eprintln!("closed {} s after its song", GRACE.as_secs());
     }
 }
