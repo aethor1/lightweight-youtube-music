@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { ArrowDownToLine, Check, Shuffle } from "@lucide/svelte";
+  import { ArrowDownToLine, Check, RefreshCw, Shuffle } from "@lucide/svelte";
   import { api, fmtTime, img, type Item, type Page, type Shelf as S } from "$lib/api";
   import { downloads } from "$lib/downloads.svelte";
-  import { cachedBrowse, playItem } from "$lib/nav.svelte";
+  import { cachedBrowse, forgetBrowse, playItem } from "$lib/nav.svelte";
   import { player } from "$lib/player.svelte";
   import { ui } from "$lib/ui.svelte";
   import Art from "$lib/components/Art.svelte";
@@ -44,6 +44,26 @@
     const gone = ui.removedEntry;
     if (gone) shelves = shelves.map((s) => ({ ...s, items: s.items.filter((i) => i.entry !== gone) }));
   });
+
+  // Spotify playlists are read-only here: Refresh re-reads one after you change it in Spotify.
+  const spotify = $derived(id.startsWith("spotify:") || id.includes("open.spotify.com/"));
+  let refreshing = $state(false);
+  async function refresh() {
+    const cur = id;
+    refreshing = true;
+    try {
+      const p = await cachedBrowse(cur, true);
+      if (cur !== id) return;
+      page = p;
+      shelves = p.shelves;
+      forgetBrowse("spotify:library"); // new names and covers on Home and Library too
+      ui.notify("Playlist refreshed");
+    } catch (e) {
+      ui.notify(String(e));
+    } finally {
+      refreshing = false;
+    }
+  }
 
   async function loadMore() {
     const i = shelves.findIndex((s) => s.continuation);
@@ -121,6 +141,9 @@
             <button class="ghost press" onclick={() => downloads.addAll({ id }).catch((e) => ui.notify(String(e)))} disabled={!page || !tracks.length || allDone || dling}>
               {#if allDone}<Check size={16} /> Downloaded{:else}<ArrowDownToLine size={16} /> {dling ? "Downloading" : "Download"}{/if}
             </button>
+            {#if spotify}
+              <button class="ghost press" onclick={refresh} disabled={!page || refreshing}><RefreshCw size={16} /> {refreshing ? "Refreshing" : "Refresh"}</button>
+            {/if}
           </div>
         </div>
       </header>
