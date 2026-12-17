@@ -609,9 +609,8 @@ pub fn run() {
         .expect("error while running tauri application")
         .run(|app, ev| {
             if let tauri::RunEvent::Exit = ev {
-                if app.try_state::<AppState>().is_some_and(|st| st.ctl.release_spotify()) {
-                    tauri::async_runtime::block_on(spotify::command("pause"));
-                }
+                let ours = app.try_state::<AppState>().is_some_and(|st| st.ctl.release_spotify());
+                tauri::async_runtime::block_on(spotify::release_now(ours));
             }
             // Dock icon click after close-to-tray hid the window.
             #[cfg(target_os = "macos")]

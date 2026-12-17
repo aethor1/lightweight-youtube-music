@@ -6,7 +6,15 @@
 use crate::{models::*, resolver, yt::Yt};
 use anyhow::{anyhow, bail, Result};
 use serde::{de::DeserializeOwned, Deserialize};
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 #[derive(Deserialize, Clone, Default)]
 struct Song {
@@ -38,7 +46,9 @@ struct Saved {
 const LIKED_ART: &str = "https://misc.scdn.co/liked-songs/liked-songs-300.png";
 
 /// Spotify song -> its YouTube Music match (None: searched, not there), kept so re-imports skip the search.
-const MATCHES: &str = "spotify_matches.json";
+/// Versioned: a change to matching gets a new file, so misses the old rules cached are searched again.
+const MATCHES: &str = "spotify_matches_v2.json";
+const OLD_MATCHES: &str = "spotify_matches.json";
 
 /// Not a YouTube id: YouTube-only paths (streaming, downloads, radio, playlists) skip these.
 pub fn is_spotify(id: &str) -> bool {
@@ -89,38 +99,84 @@ fn key(s: &Song) -> String {
     format!("{} - {}", s.artists.join(", "), s.title).to_lowercase()
 }
 
+/// Lowercased, with typographic apostrophes made plain: YouTube writes "You’re", Spotify "You're".
+fn fold(t: &str) -> String {
+    t.to_lowercase().replace(['’', '‘'], "'")
+}
+
 /// A title without its "(feat. …)", "[From …]" or " - Remastered" tail, lowercased.
 fn base_title(t: &str) -> String {
-    let t = t.to_lowercase();
+    let t = fold(t);
     let cut = t.find(['(', '[']).into_iter().chain(t.find(" - ")).min().unwrap_or(t.len());
     let base = t[..cut].trim();
     if base.is_empty() { t.trim().to_string() } else { base.to_string() }
 }
 
-/// The search result that is this song: a Song with the same title by one of its artists. Without an
-/// artist match only a near-identical length (±3 s) counts, so a cover isn't picked. A length that's
-/// off by more counts against a candidate; an unknown one doesn't. Ties keep YouTube Music's order.
+/// Which " - " part of a YouTube title is `want` (a Spotify base title): 0 for the title itself, 1+ for
+/// another part, as in YouTube's "きゅうくらりん - Kyu-kurarin". None if no part is.
+fn title_part(title: &str, want: &str) -> Option<usize> {
+    let t = fold(title);
+    let cut = t.find(['(', '[']).unwrap_or(t.len());
+    let head = if t[..cut].trim().is_empty() { &t[..] } else { &t[..cut] };
+    head.split(" - ").map(str::trim).position(|p| p == want)
+}
+
+/// Version words both titles must agree on, so a remix, live take or slowed edit isn't swapped for another.
+const VERSIONS: [&str; 9] = ["remix", "live", "slowed", "sped", "nightcore", "acoustic", "instrumental", "karaoke", "cover"];
+
+fn same_version(a: &str, b: &str) -> bool {
+    let words = |t: &str| fold(t).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    let (wa, wb) = (words(a), words(b));
+    let has = |ws: &[String], v: &str| ws.iter().any(|w| w == v);
+    VERSIONS.iter().all(|v| has(&wa, v) == has(&wb, v)) && remixer(&fold(a)).is_none_or(|r| fold(b).contains(&r))
+}
+
+/// Who made a remix: "a new kind of love - enkei remix" -> "enkei".
+fn remixer(t: &str) -> Option<String> {
+    let i = t.find("remix")?;
+    let start = t[..i].rfind(['-', '(', '[']).map_or(0, |j| j + 1);
+    let r = t[start..i].trim();
+    (!r.is_empty()).then(|| r.to_string())
+}
+
+/// The search result that is this song: a Song with the same title and version by one of its artists,
+/// closest in length. Without an artist match (an artist written another way: 柊マグネタイト, Hiiragi
+/// Magnetite) the song with the title and the closest length within 3 s counts, but only if no other
+/// song is as close: one could be a cover. An unknown length isn't held against a candidate.
 fn best(page: &Page, s: &Song) -> Option<Item> {
     let title = base_title(&s.title);
     let want: Vec<String> = s.artists.iter().map(|a| a.to_lowercase()).filter(|a| !a.is_empty()).collect();
     let secs = (s.ms / 1000) as i64;
-    page.shelves
+    let cands = page
+        .shelves
         .iter()
         .flat_map(|sh| &sh.items)
-        .filter(|i| i.kind == Kind::Song && base_title(&i.title) == title)
-        .map(|i| {
-            let names = i.artists.iter().map(|a| a.name.to_lowercase()).collect::<Vec<_>>().join(", ");
+        .filter(|i| i.kind == Kind::Song && same_version(&s.title, &i.title))
+        .filter_map(|i| {
+            let part = title_part(&i.title, &title)?;
+            // A guest credited only in the title counts too: "Chu♡Chu♡Chu (feat. TaSk)". Only the feat. part,
+            // not "(Originally Performed By …)".
+            let lower = i.title.to_lowercase();
+            let feat = lower.split_once("feat.").or_else(|| lower.split_once("ft.")).map_or("", |(_, f)| f);
+            let names = format!("{} {feat}", i.artists.iter().map(|a| a.name.to_lowercase()).collect::<Vec<_>>().join(", "));
             let artist = want.iter().any(|w| names.contains(w.as_str()));
             let near = i.duration.map(|d| (d as i64 - secs).abs() <= 3);
-            (artist, near, i)
+            Some((artist, near, part, i))
         })
-        .filter(|(artist, near, _)| *artist || *near == Some(true))
-        .min_by_key(|(artist, near, _)| (!artist, *near == Some(false)))
-        .map(|(_, _, i)| i.clone())
+        .collect::<Vec<_>>();
+    if let Some(c) = cands.iter().filter(|c| c.0).min_by_key(|c| (c.1 == Some(false), c.2)) {
+        return Some(c.3.clone());
+    }
+    let off = |i: &Item| i.duration.map_or(i64::MAX, |d| (d as i64 - secs).abs());
+    let closest = cands.iter().filter(|c| c.1 == Some(true)).map(|c| off(c.3)).min()?;
+    let mut tied = cands.iter().filter(|c| c.1 == Some(true) && off(c.3) == closest);
+    let pick = tied.next()?;
+    tied.next().is_none().then(|| pick.3.clone())
 }
 
 async fn import(yt: &Arc<Yt>, dir: &Path, list: List) -> Result<Page> {
     let path = dir.join(MATCHES);
+    let _ = std::fs::remove_file(dir.join(OLD_MATCHES));
     let mut matches: HashMap<String, Option<Item>> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
 
     // Search what isn't matched yet, a few at a time so YouTube Music doesn't throttle us.
@@ -136,7 +192,9 @@ async fn import(yt: &Arc<Yt>, dir: &Path, list: List) -> Result<Page> {
         jobs.spawn(async move {
             let _p = sem.acquire().await;
             // A failed search isn't remembered as "not there": it's tried again next import.
-            yt.search(&q).await.ok().map(|page| (k, best(&page, &s)))
+            // Songs-only search: its rows carry lengths, so an artist spelled another way (柊マグネタイト,
+            // Hiiragi Magnetite) still matches on the same title and length.
+            yt.search_songs(&q).await.ok().map(|page| (k, best(&page, &s)))
         });
     }
     let searched = !jobs.is_empty();
@@ -195,13 +253,129 @@ async fn osa(script: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// Plays `uri` in the Spotify app (launching it) and returns once it's really that song: right after
+/// Musically opened the Spotify app (so it closes it again), and a count bumped whenever Musically wants
+/// the app (a song starts there, or one is up next), so a pending close knows to leave it open.
+static LAUNCHED: AtomicBool = AtomicBool::new(false);
+static PLAYS: AtomicU64 = AtomicU64::new(0);
+/// Opening, starting a song and closing the app take turns, so a close can't land mid-open.
+static APP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// After a Spotify song, how long Musically waits before closing the app (skipping back reuses it).
+const GRACE: Duration = Duration::from_secs(3);
+/// How long an app opened ahead for an up-next song stays open if that song never starts.
+const IDLE: Duration = Duration::from_secs(60);
+
+async fn running() -> bool {
+    osa(r#"return application "Spotify" is running"#).await.is_ok_and(|r| r == "true")
+}
+
+/// Opens the Spotify app if it's closed, in the background (`open -gj`). True if it opened it.
+async fn ensure_running() -> bool {
+    if running().await {
+        return false;
+    }
+    let _ = tokio::process::Command::new("open").args(["-g", "-j", "-a", "Spotify"]).status().await;
+    LAUNCHED.store(true, Ordering::SeqCst);
+    true
+}
+
+/// Closes the app if Musically opened it and nothing wanted it since `plays`; waits until it's gone,
+/// so an open right after starts it afresh (hidden) instead of finding it mid-quit.
+async fn close_unless_wanted(plays: u64) {
+    let _app = APP.lock().await;
+    if PLAYS.load(Ordering::SeqCst) != plays || !LAUNCHED.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    command("quit").await;
+    for _ in 0..40 {
+        if !running().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+const SPOTIFY_ID: &str = "com.spotify.client";
+
+/// The app you're in, by bundle id.
+async fn front_app() -> String {
+    let js = "ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier.js";
+    let out = tokio::process::Command::new("osascript").args(["-l", "JavaScript", "-e", js]).output().await;
+    out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+}
+
+/// Spotify shows its window and takes focus as it opens and whenever it's told to play, even when opened
+/// hidden. For 6 s this hides it each time it shows and gives focus back to `you` (the app you were in),
+/// through NSRunningApplication via JavaScript for Automation: no permission needed. Not when you were in
+/// Spotify yourself. Hiding it lets macOS pick the next app (often Finder), so for 2 s after a hide,
+/// focus anywhere but `you` goes back to `you`.
+fn keep_hidden(you: &str) {
+    if you == SPOTIFY_ID || !you.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+        return;
+    }
+    let js = format!(
+        r#"ObjC.import("AppKit");
+const first = (id) => {{ const a = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(id); return a.count > 0 ? a.objectAtIndex(0) : null; }};
+let hid = -99;
+for (let i = 0; i < 24; i++) {{ const s = first("{SPOTIFY_ID}"), you = first("{you}");
+  if (s && !s.hidden) {{ s.hide; hid = i; }}
+  if (you && !you.active && i - hid <= 8) you.activateWithOptions(0);
+  delay(0.25); }}"#
+    );
+    if let Ok(mut child) = tokio::process::Command::new("osascript").args(["-l", "JavaScript", "-e", &js]).spawn() {
+        tauri::async_runtime::spawn(async move { child.wait().await });
+    }
+}
+
+/// A Spotify-only song is up next: open the app now, hidden, so it's ready when that song starts.
+/// Closed again if the song doesn't start within `IDLE` (the queue changed, or you paused).
+pub async fn open_ahead() {
+    let plays = PLAYS.fetch_add(1, Ordering::SeqCst) + 1;
+    {
+        let _app = APP.lock().await;
+        let you = front_app().await;
+        if ensure_running().await {
+            keep_hidden(&you);
+        }
+    }
+    tokio::time::sleep(IDLE).await;
+    close_unless_wanted(plays).await;
+}
+
+/// The next song isn't in Spotify: pause it, and if Musically opened it, close it so it stops using memory.
+pub async fn release() {
+    let plays = PLAYS.load(Ordering::SeqCst);
+    {
+        let _app = APP.lock().await;
+        if PLAYS.load(Ordering::SeqCst) != plays {
+            return; // a Spotify song started meanwhile: don't pause it
+        }
+        command("pause").await;
+    }
+    tokio::time::sleep(GRACE).await;
+    close_unless_wanted(plays).await;
+}
+
+/// Musically is quitting: close Spotify if Musically opened it, else just pause it if it was playing for us.
+pub async fn release_now(playing_ours: bool) {
+    if LAUNCHED.swap(false, Ordering::SeqCst) {
+        command("quit").await;
+    } else if playing_ours {
+        command("pause").await;
+    }
+}
+
+/// Plays `uri` in the Spotify app (opening it hidden) and returns once it's really that song: right after
 /// launch Spotify drops or replaces the request, and a free account may play an ad first.
 /// Gives up (Ok(false)) as soon as `wanted` says the song was skipped meanwhile.
 pub async fn play(uri: &str, wanted: impl Fn() -> bool) -> Result<bool> {
     if uri.is_empty() || !uri.chars().all(|c| c.is_ascii_alphanumeric() || c == ':') {
         bail!("not a Spotify song");
     }
+    PLAYS.fetch_add(1, Ordering::SeqCst);
+    let _app = APP.lock().await;
+    let you = front_app().await;
+    ensure_running().await;
+    keep_hidden(&you);
     for i in 0..60 {
         if !wanted() {
             return Ok(false);
@@ -216,6 +390,9 @@ pub async fn play(uri: &str, wanted: impl Fn() -> bool) -> Result<bool> {
             return Ok(true);
         }
         if i % 3 == 0 && !cur.starts_with("spotify:ad:") {
+            if i > 0 {
+                keep_hidden(&you);
+            }
             let _ = osa(&format!(r#"tell application "Spotify" to play track "{uri}""#)).await;
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -254,6 +431,9 @@ pub fn parse(line: &str) -> Option<Now> {
 
 /// `pause`, `play`, `set player position to 30`, ... Does nothing if Spotify isn't running.
 pub async fn command(c: &str) {
+    if c == "play" {
+        keep_hidden(&front_app().await);
+    }
     let _ = osa(&format!(r#"if application "Spotify" is running then tell application "Spotify" to {c}"#)).await;
 }
 
@@ -272,6 +452,72 @@ mod tests {
         assert_eq!(base_title("Flower In A Hurricane [From GTAVI] (feat. SZA)"), "flower in a hurricane");
         assert_eq!(base_title("Song - Remastered 2011"), "song");
         assert_eq!(base_title("(I Can't Get No) Satisfaction"), "(i can't get no) satisfaction");
+    }
+
+    #[test]
+    fn versions() {
+        assert!(same_version("kyu-kurarin", "きゅうくらりん - Kyu-kurarin"));
+        assert!(!same_version("Lover Girl (Kasane Teto)", "Lover Girl (Kasane Teto) (Slowed & Reverb)"));
+        assert!(!same_version("anybody can find love (except you.)", "anybody can find love (except you.) [Glitch Cat Remix]"));
+        assert!(!same_version("a new kind of love - Enkei Remix", "a new kind of love (wiv & 68+1 remix)"));
+        assert!(same_version("a new kind of love - Enkei Remix", "a new kind of love (Enkei Remix)"));
+        assert!(same_version("Stayin' Alive", "Stayin' Alive")); // "live" is a word, not part of "alive"
+        assert!(!same_version("Stayin' Alive", "Stayin' Alive (Live)"));
+    }
+
+    #[test]
+    fn a_cover_with_the_same_length_is_not_taken_for_the_song() {
+        let row = |id: &str, title: &str, artist: &str| Item { kind: Kind::Song, id: id.into(), title: title.into(), artists: vec![Link { name: artist.into(), id: None }], duration: Some(143), ..Default::default() };
+        let page = Page { shelves: vec![Shelf { items: vec![row("cover", "Tetoris", "Keith Shinoda"), row("original", "テトリス - Tetoris", "Hiiragi Magnetite")], ..Default::default() }], ..Default::default() };
+        let s = Song { title: "Tetoris".into(), artists: vec!["柊マグネタイト".into()], ms: 143_500, ..Default::default() };
+        assert!(best(&page, &s).is_none(), "two same-length songs by other names: either could be a cover");
+        let one = Page { shelves: vec![Shelf { items: vec![row("original", "テトリス - Tetoris", "Hiiragi Magnetite")], ..Default::default() }], ..Default::default() };
+        assert_eq!(best(&one, &s).unwrap().id, "original");
+    }
+
+    #[test]
+    fn a_guest_credited_in_the_title_counts_as_the_artist() {
+        let row = Item { kind: Kind::Song, id: "song".into(), title: "Chu♡Chu♡Chu (feat. TaSk)".into(), artists: vec![Link { name: "Ganeme".into(), id: None }], duration: Some(185), ..Default::default() };
+        let other = Item { kind: Kind::Song, id: "other".into(), title: "Chu♡Chu♡Chu".into(), artists: vec![Link { name: "Someone".into(), id: None }], duration: Some(184), ..Default::default() };
+        let page = Page { shelves: vec![Shelf { items: vec![other, row], ..Default::default() }], ..Default::default() };
+        let s = Song { title: "Chu♡Chu♡Chu".into(), artists: vec!["ガネメ".into(), "TaSk".into()], ms: 184_750, ..Default::default() };
+        assert_eq!(best(&page, &s).unwrap().id, "song");
+    }
+
+    #[test]
+    fn an_original_artist_named_in_the_title_is_not_the_artist() {
+        let row = Item { kind: Kind::Song, id: "tribute".into(), title: "Tetoris (Originally Performed By 柊マグネタイト)".into(), artists: vec![Link { name: "Tribute Band".into(), id: None }], duration: Some(170), ..Default::default() };
+        let page = Page { shelves: vec![Shelf { items: vec![row], ..Default::default() }], ..Default::default() };
+        let s = Song { title: "Tetoris".into(), artists: vec!["柊マグネタイト".into()], ms: 143_500, ..Default::default() };
+        assert!(best(&page, &s).is_none());
+    }
+
+    #[test]
+    fn title_parts() {
+        assert_eq!(title_part("きゅうくらりん - Kyu-kurarin", "kyu-kurarin"), Some(1));
+        assert_eq!(title_part("Kyu-kurarin (feat. KAFU)", "kyu-kurarin"), Some(0));
+        assert_eq!(title_part("Kyu-kurarin - Slowed + Reverb", "kyu-kurarin"), Some(0));
+        assert_eq!(title_part("Something Else - Live", "kyu-kurarin"), None);
+        assert_eq!(title_part("You’re Under Arrest", &base_title("You're Under Arrest")), Some(0));
+        assert_eq!(title_part("(I Can't Get No) Satisfaction", "(i can't get no) satisfaction"), Some(0));
+    }
+
+    #[test]
+    fn bilingual_youtube_titles_match() {
+        // Real search rows for Spotify's "kyu-kurarin" by Iyowa: the Song is titled in Japanese and romaji.
+        let row = |id: &str, title: &str, artist: &str| Item { kind: Kind::Song, id: id.into(), title: title.into(), artists: vec![Link { name: artist.into(), id: None }], ..Default::default() };
+        let page = Page {
+            shelves: vec![Shelf {
+                items: vec![
+                    row("song", "きゅうくらりん - Kyu-kurarin", "Iyowa"),
+                    row("karaoke", "きゅうくらりん（カラオケ）[Originally Performed By いよわ] - Kyu-kurarin (Karaoke) [Originally Performed By Iyowa]", "Karaoke Manekineko"),
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let s = Song { title: "kyu-kurarin".into(), artists: vec!["Iyowa".into()], ms: 217_090, ..Default::default() };
+        assert_eq!(best(&page, &s).unwrap().id, "song");
     }
 
     #[test]
@@ -294,7 +540,9 @@ mod tests {
         // Same artist and length but another title never wins; an unknown length isn't a penalty.
         assert_eq!(best(&page, &s("Daft Punk", 369_626)).unwrap().id, "no-length");
         assert_eq!(best(&page, &s("DAFT PUNK", 248_000)).unwrap().id, "no-length");
-        // No artist match: only a near-identical length is trusted.
+        // No artist match: only a near-identical length is trusted, and only a uniquely closest one.
+        assert_eq!(best(&page, &s("Unknown", 252_000)).unwrap().id, "cover");
+        // The cover (250) is 1 s from 251, the radio edit (248) 3 s: the closer one wins.
         assert_eq!(best(&page, &s("Unknown", 251_000)).unwrap().id, "cover");
         assert!(best(&page, &s("Unknown", 300_000)).is_none());
     }
@@ -372,5 +620,63 @@ mod spotify_app_control {
         assert!(!play("spotify:track:3UAB5IGVkLgBHxn5vzEn2w", || false).await.unwrap());
         assert!(t.elapsed().as_millis() < 100);
         command("pause").await;
+    }
+}
+
+// Drives the real Spotify app (opens it, plays a muted song, closes it): run only on purpose.
+#[cfg(test)]
+mod spotify_app_hidden {
+    use super::*;
+    fn front() -> String {
+        let asn = String::from_utf8(std::process::Command::new("lsappinfo").arg("front").output().unwrap().stdout).unwrap();
+        let info = String::from_utf8(std::process::Command::new("lsappinfo").args(["info", "-only", "name", asn.trim()]).output().unwrap().stdout).unwrap();
+        info.split('"').nth(1).unwrap_or_default().to_string()
+    }
+    async fn hidden() -> String {
+        let js = r#"ObjC.import("AppKit"); const a = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.spotify.client"); a.count > 0 ? String(a.objectAtIndex(0).hidden) : "closed""#;
+        String::from_utf8(tokio::process::Command::new("osascript").args(["-l", "JavaScript", "-e", js]).output().await.unwrap().stdout).unwrap().trim().to_string()
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn opens_ahead_hidden_and_closes_when_done() {
+        let before = front();
+        assert!(!running().await, "close Spotify first");
+        tokio::spawn(open_ahead());
+        // Muted before it plays anything. Not asked before open_ahead() has opened it (a `tell` would open
+        // it itself), nor before it has loaded its player (it reports volume 0 until then).
+        let mut vol = String::new();
+        for _ in 0..60 {
+            let state = if LAUNCHED.load(Ordering::SeqCst) {
+                osa(r#"if application "Spotify" is running then tell application "Spotify" to return player state as string"#).await.unwrap_or_default()
+            } else {
+                String::new()
+            };
+            if state == "paused" {
+                vol = osa(r#"tell application "Spotify" to return sound volume"#).await.unwrap();
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        eprintln!("volume {vol}");
+        assert!(!vol.is_empty() && vol != "0", "volume {vol:?}");
+        command("set sound volume to 0").await;
+        let check = |what: &'static str| {
+            let before = before.clone();
+            async move {
+                for t in 1..=4 {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    let (f, h) = (front(), hidden().await);
+                    eprintln!("{what} t={t}s: front {f:?} (was {before:?}), Spotify hidden {h}");
+                    assert_eq!((f.as_str(), h.as_str()), (before.as_str(), "true"));
+                }
+            }
+        };
+        check("opened ahead").await;
+        assert!(play("spotify:track:72wehM3q2RVZb4XLmAkyTr", || true).await.unwrap());
+        check("playing").await;
+        command(&format!("set sound volume to {vol}")).await;
+        release().await;
+        assert!(!running().await, "Spotify still open after release");
+        eprintln!("closed {} s after its song", GRACE.as_secs());
     }
 }

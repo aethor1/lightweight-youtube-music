@@ -25,6 +25,8 @@ use tauri::{AppHandle, Emitter};
 const MAX_PLAYED: usize = 50;
 /// Radio extension tops the queue up to about this many items ahead.
 const RADIO_AHEAD: usize = 50;
+/// Seconds before a song ends at which the Spotify app is opened for a Spotify-only song after it.
+const SPOTIFY_AHEAD: f64 = 30.0;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
@@ -96,6 +98,16 @@ pub struct Controller {
     pub media: OnceLock<Sender<media::Upd>>,
     /// The current song plays in the Spotify app (YouTube Music doesn't have it), not here.
     spotify: AtomicBool,
+    /// Token of the song during which the Spotify app was opened ahead for the next one.
+    spotify_ahead: AtomicU64,
+}
+
+/// The next song plays in Spotify and this one, not in Spotify itself, ends within `SPOTIFY_AHEAD`
+/// (or its length isn't known).
+fn spotify_up_next(st: &State, pos: f64) -> bool {
+    let Some(i) = st.index else { return false };
+    let in_spotify = |j: usize| st.queue.get(j).is_some_and(|it| spotify::is_spotify(&it.id));
+    !in_spotify(i) && in_spotify(i + 1) && st.repeat != Repeat::One && (st.dur <= 0.0 || st.dur - pos < SPOTIFY_AHEAD)
 }
 
 fn trim_played(st: &mut State) {
@@ -139,6 +151,7 @@ impl Controller {
             seek_pending: Arc::new(AtomicU64::new(0)),
             media: OnceLock::new(),
             spotify: AtomicBool::new(false),
+            spotify_ahead: AtomicU64::new(0),
         });
         let _ = ctl.audio.send(audio::Cmd::Volume(0.8));
         let c = ctl.clone();
@@ -261,7 +274,7 @@ impl Controller {
         let _ = self.audio.send(audio::Cmd::Stop);
         let in_spotify = spotify::is_spotify(&item.id);
         if self.spotify.swap(in_spotify, Ordering::SeqCst) && !in_spotify {
-            tauri::async_runtime::spawn(spotify::command("pause"));
+            tauri::async_runtime::spawn(spotify::release());
         }
         self.emit();
         self.push_media_meta();
@@ -300,7 +313,7 @@ impl Controller {
             // Skipped while Spotify was starting it: unless the new song plays there too, stop it.
             Ok(false) => {
                 if !self.spotify.load(Ordering::SeqCst) {
-                    spotify::command("pause").await;
+                    spotify::release().await;
                 }
                 return;
             }
@@ -339,6 +352,7 @@ impl Controller {
             }
         }
         if self.st.lock().token == token {
+            // Free accounts autoplay something else; the next song (if in Spotify) starts it again.
             spotify::command("pause").await;
             self.on_audio(audio::Evt::Ended { token });
         }
@@ -451,7 +465,11 @@ impl Controller {
                     st.dur = dur;
                 }
                 let d = st.dur;
+                let ahead = spotify_up_next(&st, pos) && self.spotify_ahead.swap(st.token, Ordering::SeqCst) != st.token;
                 drop(st);
+                if ahead {
+                    tauri::async_runtime::spawn(spotify::open_ahead());
+                }
                 let _ = self.app.emit("pos", Pos { pos, dur: d, playing });
             }
             audio::Evt::Loaded { token, dur } => {
@@ -623,6 +641,9 @@ impl Controller {
         st.playing = false;
         st.pos = 0.0;
         drop(st);
+        if self.release_spotify() {
+            tauri::async_runtime::spawn(spotify::release());
+        }
         self.emit();
     }
 
@@ -785,7 +806,7 @@ impl Controller {
                     drop(st);
                     self.stop_stream();
                     if self.release_spotify() {
-                        tauri::async_runtime::spawn(spotify::command("pause"));
+                        tauri::async_runtime::spawn(spotify::release());
                     }
                     let _ = self.audio.send(audio::Cmd::Stop);
                     self.emit();
@@ -933,6 +954,23 @@ mod tests {
             assert_eq!(st.queue.iter().map(|it| it.id.clone()).collect::<Vec<_>>(),
                 (50..120).map(|n| format!("v{n}")).collect::<Vec<_>>());
         }
+    }
+
+    #[test]
+    fn spotify_opens_ahead_only_near_the_end_of_a_song_before_a_spotify_one() {
+        let item = |id: &str| Item { id: id.into(), ..Default::default() };
+        let mut st = State { queue: vec![item("yt1"), item("spotify:track:a"), item("spotify:track:b")], index: Some(0), dur: 200.0, ..Default::default() };
+        assert!(!spotify_up_next(&st, 100.0), "too early");
+        assert!(spotify_up_next(&st, 175.0));
+        st.dur = 0.0;
+        assert!(spotify_up_next(&st, 1.0), "unknown length: open now");
+        st.repeat = Repeat::One;
+        assert!(!spotify_up_next(&st, 1.0), "repeat one replays this song");
+        st.repeat = Repeat::Off;
+        st.index = Some(1);
+        assert!(!spotify_up_next(&st, 1.0), "already in Spotify");
+        st.index = Some(2);
+        assert!(!spotify_up_next(&st, 1.0), "nothing after");
     }
 
     #[test]
