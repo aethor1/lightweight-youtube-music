@@ -21,6 +21,7 @@ export interface Settings {
   showGreeting: boolean;
   nowEndpoint: boolean;
   spotifyLibrary: boolean;
+  minimalist: boolean;
 }
 
 export interface DownloadEvt {

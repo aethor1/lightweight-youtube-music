@@ -105,6 +105,8 @@ pub struct Settings {
     pub now_endpoint: bool,
     /// macOS: Library shows Spotify playlists (imported, played from YouTube Music) instead of YouTube Music's.
     pub spotify_library: bool,
+    /// Home shows only your playlists; Home's recommendations move to Discover.
+    pub minimalist: bool,
 }
 
 impl Default for Settings {
@@ -122,6 +124,7 @@ impl Default for Settings {
             show_greeting: true,
             now_endpoint: true,
             spotify_library: false,
+            minimalist: false,
         }
     }
 }

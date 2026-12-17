@@ -46,6 +46,7 @@
       { key: "accentFromArt", label: "Accent follows album art", desc: "Use colors from the current album cover throughout the app." },
       { key: "reduceMotion", label: "Reduce motion", desc: "Minimize animations and transitions." },
       { key: "showGreeting", label: "Show greeting on Home", desc: "Show a greeting above your music on Home." },
+      { key: "minimalist", label: "Minimalist", desc: "Home shows just your playlists. Recommendations move to Discover." },
     ] },
   ];
   const nowToggle: Toggle = {

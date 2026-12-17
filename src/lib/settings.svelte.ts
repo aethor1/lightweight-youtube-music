@@ -14,6 +14,7 @@ class SettingsStore {
     showGreeting: true,
     nowEndpoint: true,
     spotifyLibrary: false,
+    minimalist: false,
   });
 
   async load() {

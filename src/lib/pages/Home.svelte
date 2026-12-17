@@ -10,7 +10,7 @@
   import { untrack } from "svelte";
   import { api, type Chip, type Item, type Shelf as S } from "$lib/api";
   import { greeting, timeBucket } from "$lib/greeting";
-  import { ui } from "$lib/ui.svelte";
+  import { ui, mac } from "$lib/ui.svelte";
   import { player } from "$lib/player.svelte";
   import { settings } from "$lib/settings.svelte";
   import Chips from "$lib/components/Chips.svelte";
@@ -20,6 +20,11 @@
   import Skeleton from "./Skeleton.svelte";
 
   const MOODS = ["energize", "relax", "feel good", "commute", "focus", "romance", "sad"];
+
+  /** "recs": just the recommendations (chips, Quick picks, shelves), shown on Discover in Minimalist mode. */
+  let { part = "all" }: { part?: "all" | "recs" } = $props();
+  const minimal = $derived(part === "all" && settings.s.minimalist);
+  const library = $derived(part === "all" && (ui.loggedIn || (mac && settings.s.spotifyLibrary)));
 
   let page = $state<Page | null>(null);
   let shelves = $state<S[]>([]);
@@ -176,7 +181,8 @@
     active = null;
     page = null;
     chips = [];
-    untrack(() => load());
+    // Minimalist Home doesn't show recommendations, so it doesn't fetch them.
+    if (!minimal) untrack(() => load());
   });
 
   async function loadMore() {
@@ -196,7 +202,8 @@
   }
 
   $effect(() => {
-    if (!sentinel) return;
+    // On Discover, endless Home shelves would push Discover's own below reach.
+    if (!sentinel || part === "recs") return;
     const io = new IntersectionObserver((e) => e[0].isIntersecting && loadMore(), { rootMargin: "600px" });
     io.observe(sentinel);
     return () => io.disconnect();
@@ -204,7 +211,7 @@
 </script>
 
 <div class="home">
-  {#if settings.s.showGreeting}
+  {#if part === "all" && settings.s.showGreeting}
     <div class="greeting-row" bind:this={row}>
       <h1 class:music={fromMusic} style:--greeting-colors={colors} aria-label={full}>
         <span class="ghost" aria-hidden="true">{greet.pre}<em>{greet.name}</em>{greet.post}</span>
@@ -217,7 +224,9 @@
       </h1>
     </div>
   {/if}
-  {#if err}
+  {#if minimal}
+    {#if library}<MyLibrary all />{:else}<p class="empty">Sign in to see your playlists here. Recommendations are in Discover.</p>{/if}
+  {:else if err}
     <div class="err">
       <p>Couldn't reach YouTube Music.</p>
       <small>{err}</small>
@@ -229,7 +238,7 @@
     {#if moods.length}
       <div class="chips"><Chips chips={moods} {active} onpick={pick} /></div>
     {/if}
-    {#if ui.loggedIn}<MyLibrary />{/if}
+    {#if library}<MyLibrary />{/if}
     <div class="body" class:swapping>
       {#if qpShelf}<QuickPicks items={qpShelf.items} title={qpShelf.title || "Quick picks"} onrefresh={refreshPicks} />{/if}
       {#each rest as s, i (s.title + i)}
