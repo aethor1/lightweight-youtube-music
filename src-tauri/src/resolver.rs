@@ -70,7 +70,7 @@ impl Src {
     }
 }
 
-fn cmd(path: &PathBuf) -> Command {
+pub fn cmd(path: &PathBuf) -> Command {
     let mut c = Command::new(path);
     #[cfg(windows)]
     c.creation_flags(CREATE_NO_WINDOW);

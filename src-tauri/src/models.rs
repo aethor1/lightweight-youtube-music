@@ -99,6 +99,8 @@ pub struct Settings {
     pub reduce_motion: bool,
     pub show_greeting: bool,
     pub now_endpoint: bool,
+    /// macOS: Library shows Spotify playlists (imported, played from YouTube Music) instead of YouTube Music's.
+    pub spotify_library: bool,
 }
 
 impl Default for Settings {
@@ -115,6 +117,7 @@ impl Default for Settings {
             reduce_motion: false,
             show_greeting: true,
             now_endpoint: true,
+            spotify_library: false,
         }
     }
 }

@@ -20,6 +20,7 @@ export interface Settings {
   reduceMotion: boolean;
   showGreeting: boolean;
   nowEndpoint: boolean;
+  spotifyLibrary: boolean;
 }
 
 export interface DownloadEvt {
@@ -127,6 +128,7 @@ export const api = {
   palette: (url: string) => invoke<[number, number, number][]>("get_palette", { url }),
   account: () => invoke<Account | null>("account"),
   login: () => invoke<void>("login"),
+  spotifyLogin: () => invoke<void>("spotify_login"),
   logout: () => invoke<void>("logout"),
   setCookie: (cookie: string) => invoke<boolean>("set_cookie", { cookie }),
 

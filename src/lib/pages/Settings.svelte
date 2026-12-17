@@ -3,7 +3,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { api, type DownloadEvt, type Settings } from "$lib/api";
   import { settings } from "$lib/settings.svelte";
-  import { ui } from "$lib/ui.svelte";
+  import { ui, mac } from "$lib/ui.svelte";
   import { clearBrowseCache } from "$lib/nav.svelte";
   import { clearLyricsCache } from "$lib/components/Lyrics.svelte";
   import Art from "$lib/components/Art.svelte";
@@ -25,6 +25,10 @@
 
   type Toggle = { key: keyof Settings; label: string; desc: string };
   const sections: { title: string; toggles: Toggle[] }[] = [
+    // The Spotify reader ships in the macOS build only.
+    ...(mac ? [{ title: "Library", toggles: [
+      { key: "spotifyLibrary", label: "Use Spotify instead of YouTube Music", desc: "Library shows your Spotify playlists and liked songs. Songs still play from YouTube Music." } as Toggle,
+    ] }] : []),
     { title: "Keyboard", toggles: [
       { key: "globalHotkeys", label: "System-wide hotkeys", desc: "Ctrl+Alt+Space and Ctrl+Alt+Left / Right work in the background." },
       { key: "inAppShortcuts", label: "Keyboard shortcuts in the app", desc: "Use Space, Ctrl+K, Ctrl+L and Shift+Left / Right while the app is focused." },

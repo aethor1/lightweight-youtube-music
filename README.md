@@ -16,6 +16,7 @@ Run the installer, then pin Music from the Start menu. The installer isn't code-
 - Up next keeps your recent history, loads more as you scroll, and can jump to the artist or album
 - Create playlists and add songs to them from anywhere
 - Offline downloads, only for the songs or playlists you choose
+- macOS: a Spotify library (Settings → Library): your Spotify playlists and liked songs play from YouTube Music, and songs YouTube Music doesn't have play in the Spotify app, which Music controls
 - Mood chips, Quick picks and a Discover page
 - Media keys and the Windows media flyout / macOS Now Playing, a tray (menu bar) icon, and a mini player
 - A local `http://127.0.0.1:47831/now` endpoint (loopback only) with the current song, position and lyrics, for desktop widgets
@@ -66,11 +67,11 @@ npm run tauri dev               # or: npm run tauri build
 
 ### macOS
 
-Requirements: Node 20+, Rust stable, Xcode command line tools, macOS 11+.
+Requirements: Node 20+, Rust stable, Xcode command line tools, macOS 11+, and [uv](https://docs.astral.sh/uv/) to build the Spotify reader.
 
 ```sh
 npm install
-./scripts/fetch-binaries.sh     # downloads the yt-dlp and deno sidecars
+./scripts/fetch-binaries.sh     # downloads yt-dlp and deno, builds the Spotify reader
 npm run tauri dev               # or: npm run tauri build
 ```
 
@@ -80,4 +81,5 @@ npm run tauri dev               # or: npm run tauri build
 
 - Your Google session cookie is stored unencrypted in `%LOCALAPPDATA%\app.music.desktop\auth.json` (macOS: `~/Library/Application Support/app.music.desktop/auth.json`).
 - Audio comes from YouTube via InnerTube and [yt-dlp](https://github.com/yt-dlp/yt-dlp), with [deno](https://deno.com) solving YouTube's JS challenges. If YouTube changes something, playback can break until it's fixed.
-- This is not affiliated with YouTube or Google.
+- Spotify import uses [SpotAPI](https://github.com/Aran404/SpotAPI) (GPL-3.0, Spotify's unofficial web-player API), built from `src-tauri/spotify.py` into a separate `spotify` helper that only runs while importing. Spotify can change or block it, and using it is against Spotify's terms. The Spotify session cookie is stored unencrypted in `spotify.json` next to `auth.json`.
+- This is not affiliated with YouTube, Google or Spotify.

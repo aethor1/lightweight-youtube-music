@@ -21,6 +21,7 @@
   },
   "bundle": {
     "targets": ["app", "dmg"],
+    "externalBin": ["binaries/yt-dlp", "binaries/deno", "binaries/spotify"],
     "macOS": {
       "signingIdentity": "-",
       "hardenedRuntime": false,

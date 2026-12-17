@@ -13,6 +13,7 @@ class SettingsStore {
     reduceMotion: false,
     showGreeting: true,
     nowEndpoint: true,
+    spotifyLibrary: false,
   });
 
   async load() {

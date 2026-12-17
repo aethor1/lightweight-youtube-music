@@ -7,6 +7,7 @@ use crate::{
     media,
     models::{Item, Settings},
     resolver::Resolver,
+    spotify,
     stream::{Stream, StreamSource},
     yt::Yt,
 };
@@ -93,6 +94,8 @@ pub struct Controller {
     /// Serial of a seek still being prepared (0 = none); position reports wait for it.
     seek_pending: Arc<AtomicU64>,
     pub media: OnceLock<Sender<media::Upd>>,
+    /// The current song plays in the Spotify app (YouTube Music doesn't have it), not here.
+    spotify: AtomicBool,
 }
 
 fn trim_played(st: &mut State) {
@@ -135,6 +138,7 @@ impl Controller {
             seek_serial: Arc::new(AtomicU64::new(0)),
             seek_pending: Arc::new(AtomicU64::new(0)),
             media: OnceLock::new(),
+            spotify: AtomicBool::new(false),
         });
         let _ = ctl.audio.send(audio::Cmd::Volume(0.8));
         let c = ctl.clone();
@@ -255,10 +259,17 @@ impl Controller {
         self.stop_stream();
         self.seek_pending.store(0, Ordering::SeqCst);
         let _ = self.audio.send(audio::Cmd::Stop);
+        let in_spotify = spotify::is_spotify(&item.id);
+        if self.spotify.swap(in_spotify, Ordering::SeqCst) && !in_spotify {
+            tauri::async_runtime::spawn(spotify::command("pause"));
+        }
         self.emit();
         self.push_media_meta();
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
+            if in_spotify {
+                return me.play_in_spotify(item, token).await;
+            }
             let res = me.open_source(&item.id, token).await;
             let mut st = me.st.lock();
             if st.token != token {
@@ -279,6 +290,64 @@ impl Controller {
                 }
             }
         });
+    }
+
+    /// Plays a song YouTube Music lacks in the Spotify app, then follows it there once a second,
+    /// feeding the same position / loaded / ended events the audio thread sends.
+    async fn play_in_spotify(self: Arc<Self>, item: Item, token: u64) {
+        match spotify::play(&item.id, || self.st.lock().token == token).await {
+            Ok(true) => {}
+            // Skipped while Spotify was starting it: unless the new song plays there too, stop it.
+            Ok(false) => {
+                if !self.spotify.load(Ordering::SeqCst) {
+                    spotify::command("pause").await;
+                }
+                return;
+            }
+            Err(e) => return self.on_audio(audio::Evt::Failed { token, msg: format!("Couldn't play \"{}\" in Spotify: {e}", item.title) }),
+        }
+        if !self.st.lock().playing {
+            spotify::command("pause").await;
+        }
+        let dur = item.duration.unwrap_or(0) as f64;
+        self.on_audio(audio::Evt::Loaded { token, dur });
+        let Ok(mut watch) = spotify::watch() else {
+            return self.on_audio(audio::Evt::Failed { token, msg: "Couldn't follow the Spotify app".into() });
+        };
+        let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(watch.stderr.take().unwrap()));
+        let mut last = 0.0;
+        while let Ok(Some(line)) = lines.next_line().await {
+            if self.st.lock().token != token {
+                return; // dropping `watch` ends it
+            }
+            match spotify::parse(&line) {
+                Some(n) if n.id == item.id => {
+                    // A lone track that finishes stops back at 0:00 (Spotify autoplay off).
+                    if !n.playing && n.pos < 1.0 && dur > 0.0 && last > dur - 3.0 {
+                        break;
+                    }
+                    last = n.pos;
+                    self.on_audio(audio::Evt::Pos { pos: n.pos, dur, playing: n.playing });
+                }
+                Some(n) if n.id.starts_with("spotify:ad:") => {}
+                // Spotify moved on to a song of its own: ours is over.
+                Some(_) => break,
+                None => {
+                    self.spotify.store(false, Ordering::SeqCst);
+                    return self.on_audio(audio::Evt::Failed { token, msg: "Spotify was closed".into() });
+                }
+            }
+        }
+        if self.st.lock().token == token {
+            spotify::command("pause").await;
+            self.on_audio(audio::Evt::Ended { token });
+        }
+    }
+
+    /// Stopping or quitting: true if the Spotify app was playing for us (the caller pauses it,
+    /// so it isn't left playing on its own).
+    pub fn release_spotify(&self) -> bool {
+        self.spotify.swap(false, Ordering::SeqCst)
     }
 
     fn stop_stream(&self) {
@@ -326,7 +395,7 @@ impl Controller {
             }
             st.index.and_then(|i| st.queue.get(i + 1)).map(|i| i.id.clone())
         };
-        let next = next.filter(|id| self.dl.path(id).is_none());
+        let next = next.filter(|id| self.dl.path(id).is_none() && !spotify::is_spotify(id));
         {
             let mut n = self.next_up.lock();
             if n.as_ref().map(|s| &s.id) == next.as_ref() {
@@ -353,7 +422,7 @@ impl Controller {
 
     /// Hover warm-up from the UI: resolve the fast URL only (no yt-dlp process).
     pub fn prewarm(&self, id: String) {
-        if !self.st.lock().prewarm_next {
+        if !self.st.lock().prewarm_next || spotify::is_spotify(&id) {
             return;
         }
         let r = self.res.clone();
@@ -593,6 +662,9 @@ impl Controller {
         }
         st.playing = !st.playing;
         let cmd = if st.playing { audio::Cmd::Play } else { audio::Cmd::Pause };
+        if self.spotify.load(Ordering::SeqCst) {
+            tauri::async_runtime::spawn(spotify::command(if st.playing { "play" } else { "pause" }));
+        }
         drop(st);
         let _ = self.audio.send(cmd);
         self.emit();
@@ -630,6 +702,10 @@ impl Controller {
             st.token
         };
         self.push_media_state();
+        if self.spotify.load(Ordering::SeqCst) {
+            tauri::async_runtime::spawn(async move { spotify::command(&format!("set player position to {s:.1}")).await });
+            return;
+        }
         // Downloaded files seek in place. Streams rebuild their decoder, which can block on the
         // network when seeking ahead of what's buffered, so prepare it here and swap it in.
         let Some(stream) = self.cur.lock().clone() else {
@@ -671,6 +747,10 @@ impl Controller {
         let v = v.clamp(0.0, 1.0);
         self.st.lock().volume = v;
         let _ = self.audio.send(audio::Cmd::Volume(v));
+        if self.spotify.load(Ordering::SeqCst) {
+            let pct = (v * 100.0).round() as u8;
+            tauri::async_runtime::spawn(async move { spotify::command(&format!("set sound volume to {pct}")).await });
+        }
     }
 
     pub fn jump(self: &Arc<Self>, i: usize) {
@@ -704,6 +784,9 @@ impl Controller {
                     st.pos = 0.0;
                     drop(st);
                     self.stop_stream();
+                    if self.release_spotify() {
+                        tauri::async_runtime::spawn(spotify::command("pause"));
+                    }
                     let _ = self.audio.send(audio::Cmd::Stop);
                     self.emit();
                     return;
