@@ -337,8 +337,9 @@ mod live {
     }
 }
 
+// Not named live_*: `cargo test spotify::live` would drive the real Spotify app too.
 #[cfg(test)]
-mod live_app {
+mod spotify_app_control {
     use super::*;
     use tokio::io::AsyncBufReadExt;
 
