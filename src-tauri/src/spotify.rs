@@ -38,7 +38,9 @@ struct Saved {
 const LIKED_ART: &str = "https://misc.scdn.co/liked-songs/liked-songs-300.png";
 
 /// Spotify song -> its YouTube Music match (None: searched, not there), kept so re-imports skip the search.
-const MATCHES: &str = "spotify_matches.json";
+/// Versioned: a change to matching gets a new file, so misses the old rules cached are searched again.
+const MATCHES: &str = "spotify_matches_v2.json";
+const OLD_MATCHES: &str = "spotify_matches.json";
 
 /// Not a YouTube id: YouTube-only paths (streaming, downloads, radio, playlists) skip these.
 pub fn is_spotify(id: &str) -> bool {
@@ -89,38 +91,84 @@ fn key(s: &Song) -> String {
     format!("{} - {}", s.artists.join(", "), s.title).to_lowercase()
 }
 
+/// Lowercased, with typographic apostrophes made plain: YouTube writes "You’re", Spotify "You're".
+fn fold(t: &str) -> String {
+    t.to_lowercase().replace(['’', '‘'], "'")
+}
+
 /// A title without its "(feat. …)", "[From …]" or " - Remastered" tail, lowercased.
 fn base_title(t: &str) -> String {
-    let t = t.to_lowercase();
+    let t = fold(t);
     let cut = t.find(['(', '[']).into_iter().chain(t.find(" - ")).min().unwrap_or(t.len());
     let base = t[..cut].trim();
     if base.is_empty() { t.trim().to_string() } else { base.to_string() }
 }
 
-/// The search result that is this song: a Song with the same title by one of its artists. Without an
-/// artist match only a near-identical length (±3 s) counts, so a cover isn't picked. A length that's
-/// off by more counts against a candidate; an unknown one doesn't. Ties keep YouTube Music's order.
+/// Which " - " part of a YouTube title is `want` (a Spotify base title): 0 for the title itself, 1+ for
+/// another part, as in YouTube's "きゅうくらりん - Kyu-kurarin". None if no part is.
+fn title_part(title: &str, want: &str) -> Option<usize> {
+    let t = fold(title);
+    let cut = t.find(['(', '[']).unwrap_or(t.len());
+    let head = if t[..cut].trim().is_empty() { &t[..] } else { &t[..cut] };
+    head.split(" - ").map(str::trim).position(|p| p == want)
+}
+
+/// Version words both titles must agree on, so a remix, live take or slowed edit isn't swapped for another.
+const VERSIONS: [&str; 9] = ["remix", "live", "slowed", "sped", "nightcore", "acoustic", "instrumental", "karaoke", "cover"];
+
+fn same_version(a: &str, b: &str) -> bool {
+    let words = |t: &str| fold(t).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    let (wa, wb) = (words(a), words(b));
+    let has = |ws: &[String], v: &str| ws.iter().any(|w| w == v);
+    VERSIONS.iter().all(|v| has(&wa, v) == has(&wb, v)) && remixer(&fold(a)).is_none_or(|r| fold(b).contains(&r))
+}
+
+/// Who made a remix: "a new kind of love - enkei remix" -> "enkei".
+fn remixer(t: &str) -> Option<String> {
+    let i = t.find("remix")?;
+    let start = t[..i].rfind(['-', '(', '[']).map_or(0, |j| j + 1);
+    let r = t[start..i].trim();
+    (!r.is_empty()).then(|| r.to_string())
+}
+
+/// The search result that is this song: a Song with the same title and version by one of its artists,
+/// closest in length. Without an artist match (an artist written another way: 柊マグネタイト, Hiiragi
+/// Magnetite) the song with the title and the closest length within 3 s counts, but only if no other
+/// song is as close: one could be a cover. An unknown length isn't held against a candidate.
 fn best(page: &Page, s: &Song) -> Option<Item> {
     let title = base_title(&s.title);
     let want: Vec<String> = s.artists.iter().map(|a| a.to_lowercase()).filter(|a| !a.is_empty()).collect();
     let secs = (s.ms / 1000) as i64;
-    page.shelves
+    let cands = page
+        .shelves
         .iter()
         .flat_map(|sh| &sh.items)
-        .filter(|i| i.kind == Kind::Song && base_title(&i.title) == title)
-        .map(|i| {
-            let names = i.artists.iter().map(|a| a.name.to_lowercase()).collect::<Vec<_>>().join(", ");
+        .filter(|i| i.kind == Kind::Song && same_version(&s.title, &i.title))
+        .filter_map(|i| {
+            let part = title_part(&i.title, &title)?;
+            // A guest credited only in the title counts too: "Chu♡Chu♡Chu (feat. TaSk)". Only the feat. part,
+            // not "(Originally Performed By …)".
+            let lower = i.title.to_lowercase();
+            let feat = lower.split_once("feat.").or_else(|| lower.split_once("ft.")).map_or("", |(_, f)| f);
+            let names = format!("{} {feat}", i.artists.iter().map(|a| a.name.to_lowercase()).collect::<Vec<_>>().join(", "));
             let artist = want.iter().any(|w| names.contains(w.as_str()));
             let near = i.duration.map(|d| (d as i64 - secs).abs() <= 3);
-            (artist, near, i)
+            Some((artist, near, part, i))
         })
-        .filter(|(artist, near, _)| *artist || *near == Some(true))
-        .min_by_key(|(artist, near, _)| (!artist, *near == Some(false)))
-        .map(|(_, _, i)| i.clone())
+        .collect::<Vec<_>>();
+    if let Some(c) = cands.iter().filter(|c| c.0).min_by_key(|c| (c.1 == Some(false), c.2)) {
+        return Some(c.3.clone());
+    }
+    let off = |i: &Item| i.duration.map_or(i64::MAX, |d| (d as i64 - secs).abs());
+    let closest = cands.iter().filter(|c| c.1 == Some(true)).map(|c| off(c.3)).min()?;
+    let mut tied = cands.iter().filter(|c| c.1 == Some(true) && off(c.3) == closest);
+    let pick = tied.next()?;
+    tied.next().is_none().then(|| pick.3.clone())
 }
 
 async fn import(yt: &Arc<Yt>, dir: &Path, list: List) -> Result<Page> {
     let path = dir.join(MATCHES);
+    let _ = std::fs::remove_file(dir.join(OLD_MATCHES));
     let mut matches: HashMap<String, Option<Item>> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
 
     // Search what isn't matched yet, a few at a time so YouTube Music doesn't throttle us.
@@ -136,7 +184,9 @@ async fn import(yt: &Arc<Yt>, dir: &Path, list: List) -> Result<Page> {
         jobs.spawn(async move {
             let _p = sem.acquire().await;
             // A failed search isn't remembered as "not there": it's tried again next import.
-            yt.search(&q).await.ok().map(|page| (k, best(&page, &s)))
+            // Songs-only search: its rows carry lengths, so an artist spelled another way (柊マグネタイト,
+            // Hiiragi Magnetite) still matches on the same title and length.
+            yt.search_songs(&q).await.ok().map(|page| (k, best(&page, &s)))
         });
     }
     let searched = !jobs.is_empty();
@@ -275,6 +325,72 @@ mod tests {
     }
 
     #[test]
+    fn versions() {
+        assert!(same_version("kyu-kurarin", "きゅうくらりん - Kyu-kurarin"));
+        assert!(!same_version("Lover Girl (Kasane Teto)", "Lover Girl (Kasane Teto) (Slowed & Reverb)"));
+        assert!(!same_version("anybody can find love (except you.)", "anybody can find love (except you.) [Glitch Cat Remix]"));
+        assert!(!same_version("a new kind of love - Enkei Remix", "a new kind of love (wiv & 68+1 remix)"));
+        assert!(same_version("a new kind of love - Enkei Remix", "a new kind of love (Enkei Remix)"));
+        assert!(same_version("Stayin' Alive", "Stayin' Alive")); // "live" is a word, not part of "alive"
+        assert!(!same_version("Stayin' Alive", "Stayin' Alive (Live)"));
+    }
+
+    #[test]
+    fn a_cover_with_the_same_length_is_not_taken_for_the_song() {
+        let row = |id: &str, title: &str, artist: &str| Item { kind: Kind::Song, id: id.into(), title: title.into(), artists: vec![Link { name: artist.into(), id: None }], duration: Some(143), ..Default::default() };
+        let page = Page { shelves: vec![Shelf { items: vec![row("cover", "Tetoris", "Keith Shinoda"), row("original", "テトリス - Tetoris", "Hiiragi Magnetite")], ..Default::default() }], ..Default::default() };
+        let s = Song { title: "Tetoris".into(), artists: vec!["柊マグネタイト".into()], ms: 143_500, ..Default::default() };
+        assert!(best(&page, &s).is_none(), "two same-length songs by other names: either could be a cover");
+        let one = Page { shelves: vec![Shelf { items: vec![row("original", "テトリス - Tetoris", "Hiiragi Magnetite")], ..Default::default() }], ..Default::default() };
+        assert_eq!(best(&one, &s).unwrap().id, "original");
+    }
+
+    #[test]
+    fn a_guest_credited_in_the_title_counts_as_the_artist() {
+        let row = Item { kind: Kind::Song, id: "song".into(), title: "Chu♡Chu♡Chu (feat. TaSk)".into(), artists: vec![Link { name: "Ganeme".into(), id: None }], duration: Some(185), ..Default::default() };
+        let other = Item { kind: Kind::Song, id: "other".into(), title: "Chu♡Chu♡Chu".into(), artists: vec![Link { name: "Someone".into(), id: None }], duration: Some(184), ..Default::default() };
+        let page = Page { shelves: vec![Shelf { items: vec![other, row], ..Default::default() }], ..Default::default() };
+        let s = Song { title: "Chu♡Chu♡Chu".into(), artists: vec!["ガネメ".into(), "TaSk".into()], ms: 184_750, ..Default::default() };
+        assert_eq!(best(&page, &s).unwrap().id, "song");
+    }
+
+    #[test]
+    fn an_original_artist_named_in_the_title_is_not_the_artist() {
+        let row = Item { kind: Kind::Song, id: "tribute".into(), title: "Tetoris (Originally Performed By 柊マグネタイト)".into(), artists: vec![Link { name: "Tribute Band".into(), id: None }], duration: Some(170), ..Default::default() };
+        let page = Page { shelves: vec![Shelf { items: vec![row], ..Default::default() }], ..Default::default() };
+        let s = Song { title: "Tetoris".into(), artists: vec!["柊マグネタイト".into()], ms: 143_500, ..Default::default() };
+        assert!(best(&page, &s).is_none());
+    }
+
+    #[test]
+    fn title_parts() {
+        assert_eq!(title_part("きゅうくらりん - Kyu-kurarin", "kyu-kurarin"), Some(1));
+        assert_eq!(title_part("Kyu-kurarin (feat. KAFU)", "kyu-kurarin"), Some(0));
+        assert_eq!(title_part("Kyu-kurarin - Slowed + Reverb", "kyu-kurarin"), Some(0));
+        assert_eq!(title_part("Something Else - Live", "kyu-kurarin"), None);
+        assert_eq!(title_part("You’re Under Arrest", &base_title("You're Under Arrest")), Some(0));
+        assert_eq!(title_part("(I Can't Get No) Satisfaction", "(i can't get no) satisfaction"), Some(0));
+    }
+
+    #[test]
+    fn bilingual_youtube_titles_match() {
+        // Real search rows for Spotify's "kyu-kurarin" by Iyowa: the Song is titled in Japanese and romaji.
+        let row = |id: &str, title: &str, artist: &str| Item { kind: Kind::Song, id: id.into(), title: title.into(), artists: vec![Link { name: artist.into(), id: None }], ..Default::default() };
+        let page = Page {
+            shelves: vec![Shelf {
+                items: vec![
+                    row("song", "きゅうくらりん - Kyu-kurarin", "Iyowa"),
+                    row("karaoke", "きゅうくらりん（カラオケ）[Originally Performed By いよわ] - Kyu-kurarin (Karaoke) [Originally Performed By Iyowa]", "Karaoke Manekineko"),
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let s = Song { title: "kyu-kurarin".into(), artists: vec!["Iyowa".into()], ms: 217_090, ..Default::default() };
+        assert_eq!(best(&page, &s).unwrap().id, "song");
+    }
+
+    #[test]
     fn best_prefers_the_artist_then_the_closest_length() {
         let page = Page {
             shelves: vec![Shelf {
@@ -294,7 +410,9 @@ mod tests {
         // Same artist and length but another title never wins; an unknown length isn't a penalty.
         assert_eq!(best(&page, &s("Daft Punk", 369_626)).unwrap().id, "no-length");
         assert_eq!(best(&page, &s("DAFT PUNK", 248_000)).unwrap().id, "no-length");
-        // No artist match: only a near-identical length is trusted.
+        // No artist match: only a near-identical length is trusted, and only a uniquely closest one.
+        assert_eq!(best(&page, &s("Unknown", 252_000)).unwrap().id, "cover");
+        // The cover (250) is 1 s from 251, the radio edit (248) 3 s: the closer one wins.
         assert_eq!(best(&page, &s("Unknown", 251_000)).unwrap().id, "cover");
         assert!(best(&page, &s("Unknown", 300_000)).is_none());
     }

@@ -116,6 +116,12 @@ impl Yt {
         Ok(parse::page(&v))
     }
 
+    /// Search filtered to songs (the "Songs" chip); its rows carry lengths, the unfiltered page's often don't.
+    pub async fn search_songs(&self, q: &str) -> Result<Page> {
+        let v = self.post("search", json!({ "query": q, "params": "EgWKAQIIAWoSEAUQCRADEAQQDhAQEAoQFRAR" }), "").await?;
+        Ok(parse::page(&v))
+    }
+
     /// `id` may be `"browseId|params"` (Kind::Category tiles).
     pub async fn browse(&self, id: &str) -> Result<Page> {
         let (id, params) = match id.split_once('|') {
