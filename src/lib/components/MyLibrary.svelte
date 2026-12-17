@@ -2,7 +2,8 @@
   import { Heart } from "@lucide/svelte";
   import type { Item } from "$lib/api";
   import { cachedBrowse, nav, playItem } from "$lib/nav.svelte";
-  import { ui } from "$lib/ui.svelte";
+  import { ui, mac } from "$lib/ui.svelte";
+  import { settings } from "$lib/settings.svelte";
   import Art from "./Art.svelte";
   import Glyph from "./Glyph.svelte";
 
@@ -18,6 +19,11 @@
     playlistId: null,
   };
 
+  /** Every playlist (Minimalist Home), not just two rows. */
+  let { all = false }: { all?: boolean } = $props();
+  // Settings → Library: in Spotify mode these are your Spotify playlists.
+  const spotify = $derived(mac && settings.s.spotifyLibrary);
+
   let items = $state<Item[] | null>(null);
   let err = $state(false);
   let w = $state(900);
@@ -27,6 +33,12 @@
     void ui.libraryRev;
     items = null;
     err = false;
+    if (spotify) {
+      cachedBrowse("spotify:library")
+        .then((p) => (items = p.shelves.flatMap((s) => s.items)))
+        .catch(() => ((err = true), (items = [])));
+      return;
+    }
     cachedBrowse("FEmusic_liked_playlists")
       .then((p) => {
         const seen = new Set<string>();
@@ -47,8 +59,8 @@
 
   const cols = $derived(Math.max(1, Math.floor((w + 10) / 210)));
   const cap = $derived(cols * 2);
-  const more = $derived((items?.length ?? 0) > cap);
-  const shown = $derived((items ?? []).slice(0, more ? cap - 1 : cap));
+  const more = $derived(!all && (items?.length ?? 0) > cap);
+  const shown = $derived(all ? (items ?? []) : (items ?? []).slice(0, more ? cap - 1 : cap));
 
   function menu(e: MouseEvent, item: Item) {
     e.preventDefault();
@@ -82,7 +94,7 @@
       {/if}
     {/if}
   </div>
-  {#if err}<p class="note">Couldn't load all your playlists.</p>{/if}
+  {#if err}<p class="note">{spotify ? "Sign in to Spotify in Library to see your Spotify playlists here." : "Couldn't load all your playlists."}</p>{/if}
 </section>
 
 <style>
