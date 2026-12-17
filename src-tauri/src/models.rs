@@ -42,6 +42,10 @@ pub struct Item {
     pub thumb: Option<String>,
     /// For albums/playlists: the playlist id used to start playback.
     pub playlist_id: Option<String>,
+    /// A song row of a playlist: "playlistId|setVideoId", what removing that row needs.
+    pub entry: Option<String>,
+    /// Some(true) when YouTube Music says you liked it; None when it's not known.
+    pub liked: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

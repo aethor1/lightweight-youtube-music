@@ -237,6 +237,27 @@ async fn create_playlist(st: State<'_, AppState>, title: String, video_ids: Vec<
 }
 
 #[tauri::command]
+async fn like(st: State<'_, AppState>, id: String, on: bool) -> R<()> {
+    if spotify::is_spotify(&id) {
+        return Err("Spotify songs can't be liked on YouTube Music".into());
+    }
+    catalog::like(&st.yt, &id, on).await.map_err(e)
+}
+
+#[tauri::command]
+async fn liked(st: State<'_, AppState>, id: String) -> R<bool> {
+    if spotify::is_spotify(&id) {
+        return Ok(false);
+    }
+    catalog::liked(&st.yt, &id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn remove_from_playlist(st: State<'_, AppState>, entry: String, video_id: String) -> R<()> {
+    catalog::remove_from_playlist(&st.yt, &entry, &video_id).await.map_err(e)
+}
+
+#[tauri::command]
 async fn add_to_playlist(st: State<'_, AppState>, playlist_id: String, video_ids: Vec<String>) -> R<()> {
     let ids: Vec<String> = video_ids.into_iter().filter(|id| !spotify::is_spotify(id)).collect();
     catalog::add_to_playlist(&st.yt, &playlist_id, &ids).await.map_err(e)
@@ -552,7 +573,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             login, spotify_login, set_cookie, logout, account, home, search, browse, more, get_lyrics, get_palette, player_state, play,
             play_playlist, toggle, next, prev, seek, volume, jump, remove, move_item, enqueue, set_repeat, shuffle,
-            discover, radio, my_playlists, create_playlist, add_to_playlist,
+            discover, radio, my_playlists, create_playlist, add_to_playlist, like, liked, remove_from_playlist,
             prewarm, queue_more, download, downloads, remove_download, downloads_size, remove_all_downloads,
             clear_cache, get_settings, set_settings
         ])

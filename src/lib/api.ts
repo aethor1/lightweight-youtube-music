@@ -44,6 +44,10 @@ export interface Item {
   duration: number | null;
   thumb: string | null;
   playlistId: string | null;
+  /** A row of a playlist: "playlistId|setVideoId", what removing that row needs. */
+  entry?: string | null;
+  /** true when YouTube Music says you liked it; null when not known. */
+  liked?: boolean | null;
 }
 
 export interface Shelf {
@@ -106,6 +110,9 @@ export const api = {
   discover: () => invoke<Page>("discover"),
   radio: (id: string) => invoke<Item[]>("radio", { id }),
   myPlaylists: () => invoke<Item[]>("my_playlists"),
+  like: (id: string, on: boolean) => invoke<void>("like", { id, on }),
+  liked: (id: string) => invoke<boolean>("liked", { id }),
+  removeFromPlaylist: (entry: string, videoId: string) => invoke<void>("remove_from_playlist", { entry, videoId }),
   createPlaylist: (title: string, videoIds: string[]) => invoke<string>("create_playlist", { title, videoIds }),
   addToPlaylist: (playlistId: string, videoIds: string[]) => invoke<void>("add_to_playlist", { playlistId, videoIds }),
   /** Resolve a song's stream ahead of time (hover). Fire-and-forget. */

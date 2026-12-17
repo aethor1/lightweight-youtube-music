@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ListMusic, MicVocal, PictureInPicture2 } from "@lucide/svelte";
+  import { Heart, ListMusic, MicVocal, PictureInPicture2 } from "@lucide/svelte";
+  import { likes } from "$lib/likes.svelte";
   import { settings } from "$lib/settings.svelte";
   import { player } from "$lib/player.svelte";
   import { fly } from "svelte/transition";
@@ -13,6 +14,9 @@
 
   let { onMini }: { onMini: () => void } = $props();
   const cur = $derived(player.current);
+  $effect(() => {
+    if (likes.can(cur)) likes.check(cur.id);
+  });
 
   function songSlide(_node: Element, { incoming }: { incoming: boolean }) {
     const x = (incoming ? 1 : -1) * player.dir * 20;
@@ -50,6 +54,12 @@
   </div>
 
   <div class="right">
+    {#if likes.can(cur)}
+      {@const on = likes.of(cur)}
+      <button class="icon press" class:on onclick={() => likes.toggle(cur)} title={on ? "Remove from Liked music" : "Like"} aria-pressed={on}>
+        <Heart size={18} fill={on ? "currentColor" : "none"} />
+      </button>
+    {/if}
     <button class="icon press" class:on={ui.nowPlaying && ui.npTab === "lyrics"} onclick={() => (ui.nowPlaying && ui.npTab === "lyrics" ? (ui.nowPlaying = false) : openNp("lyrics"))} title="Lyrics">
       <MicVocal size={18} />
     </button>

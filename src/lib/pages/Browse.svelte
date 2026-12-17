@@ -40,6 +40,11 @@
       .catch((e) => (err = String(e)));
   });
 
+  $effect(() => {
+    const gone = ui.removedEntry;
+    if (gone) shelves = shelves.map((s) => ({ ...s, items: s.items.filter((i) => i.entry !== gone) }));
+  });
+
   async function loadMore() {
     const i = shelves.findIndex((s) => s.continuation);
     if (i < 0 || busy) return;

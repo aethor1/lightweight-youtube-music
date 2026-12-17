@@ -106,6 +106,32 @@ pub async fn create_playlist(yt: &Yt, title: &str, video_ids: &[String]) -> Resu
         .ok_or_else(|| anyhow!("YouTube Music did not return a playlist id"))
 }
 
+/// Body for removing one row (by its setVideoId, so a song that's in the list twice loses only that row).
+pub fn remove_body(entry: &str, video_id: &str) -> Option<Value> {
+    let (list, set) = entry.split_once('|')?;
+    Some(json!({ "playlistId": bare_id(list), "actions": [{ "setVideoId": set, "action": "ACTION_REMOVE_VIDEO", "removedVideoId": video_id }] }))
+}
+
+pub async fn remove_from_playlist(yt: &Yt, entry: &str, video_id: &str) -> Result<()> {
+    let body = remove_body(entry, video_id).ok_or_else(|| anyhow!("not a playlist row"))?;
+    let v = yt.post("browse/edit_playlist", body, "").await?;
+    match v.get("status").and_then(Value::as_str) {
+        Some("STATUS_SUCCEEDED") => Ok(()),
+        s => bail!("YouTube Music didn't confirm the removal ({})", s.unwrap_or("no status")),
+    }
+}
+
+pub async fn like(yt: &Yt, video_id: &str, on: bool) -> Result<()> {
+    yt.post(if on { "like/like" } else { "like/removelike" }, json!({ "target": { "videoId": video_id } }), "").await?;
+    Ok(())
+}
+
+/// Whether the signed-in user likes the song, from the player's like button.
+pub async fn liked(yt: &Yt, video_id: &str) -> Result<bool> {
+    let v = yt.post("next", json!({ "videoId": video_id }), "").await?;
+    Ok(parse::find(&v, "likeButtonRenderer").and_then(|b| b.get("likeStatus")).and_then(Value::as_str) == Some("LIKE"))
+}
+
 pub async fn add_to_playlist(yt: &Yt, playlist_id: &str, video_ids: &[String]) -> Result<()> {
     if video_ids.is_empty() {
         return Ok(());
@@ -164,5 +190,99 @@ mod tests {
         assert_eq!(b["actions"].as_array().unwrap().len(), 2);
         assert_eq!(b["actions"][1], json!({ "action": "ACTION_ADD_VIDEO", "addedVideoId": "b", "dedupeOption": "DEDUPE_OPTION_SKIP" }));
         assert_eq!(add_body("PL123", &[])["playlistId"], "PL123");
+        // Same shape as the playlistEditEndpoint in fixtures/next.json.
+        assert_eq!(
+            remove_body("VLPL123|56B44F6D10557CC6", "5NV6Rdv1a3I").unwrap(),
+            json!({ "playlistId": "PL123", "actions": [{ "setVideoId": "56B44F6D10557CC6", "action": "ACTION_REMOVE_VIDEO", "removedVideoId": "5NV6Rdv1a3I" }] })
+        );
+        assert!(remove_body("no-separator", "x").is_none());
     }
 }
+
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    /// Likes read back a few seconds late: wait for the expected state.
+    async fn liked_soon(yt: &Yt, id: &str, want: bool) -> bool {
+        for _ in 0..10 {
+            if liked(yt, id).await.unwrap() == want {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        false
+    }
+
+    async fn rows(yt: &Yt, list: &str) -> Vec<Item> {
+        for _ in 0..5 {
+            let p = yt.browse(&format!("VL{list}")).await.unwrap();
+            let items: Vec<Item> = p.shelves.into_iter().find(|s| s.layout == "list").map(|s| s.items).unwrap_or_default();
+            if !items.is_empty() {
+                return items;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        vec![]
+    }
+
+    /// Writes to the account signed in to the app (its auth.json) and undoes all of it: likes a song
+    /// you haven't liked and unlikes it; makes a private "Music app test" playlist, removes a row, deletes it.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn like_and_remove_round_trip() {
+        let dir = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join("Library/Application Support/app.music.desktop");
+        let yt = std::sync::Arc::new(Yt::new());
+        assert!(yt.set_cookie(crate::load_cookie(&dir, "auth.json")), "app isn't signed in");
+
+        let found = yt.search("daft punk discovery").await.unwrap();
+        let songs: Vec<Item> = found.shelves.into_iter().flat_map(|s| s.items).filter(|i| i.kind == Kind::Song).collect();
+        let mut song = None;
+        for s in &songs {
+            if !liked(&yt, &s.id).await.unwrap() {
+                song = Some(s.clone());
+                break;
+            }
+        }
+        let song = song.expect("every candidate is already liked");
+        like(&yt, &song.id, true).await.unwrap();
+        let stuck = liked_soon(&yt, &song.id, true).await;
+        like(&yt, &song.id, false).await.unwrap(); // undo before asserting, so a failure leaves no like behind
+        assert!(stuck, "like didn't stick");
+        assert!(liked_soon(&yt, &song.id, false).await, "unlike didn't stick");
+        eprintln!("liked then unliked: {} ({})", song.title, song.id);
+
+        let ids = vec![songs[0].id.clone(), songs[1].id.clone()];
+        let list = create_playlist(&yt, "Music app test", &ids).await.unwrap();
+        let (yt2, list2) = (yt.clone(), list.clone());
+        let result = async move {
+            let (yt, list) = (&*yt2, &list2);
+            let before = rows(yt, list).await;
+            assert_eq!(before.len(), 2, "scratch playlist rows: {before:?}");
+            let owned = my_playlists(yt).await.unwrap().iter().any(|p| p.playlist_id.as_deref() == Some(list.as_str()));
+            eprintln!("my_playlists lists the scratch playlist as editable: {owned}");
+            let row = &before[0];
+            eprintln!("removing row {:?} {}", row.entry, row.title);
+            remove_from_playlist(yt, row.entry.as_deref().unwrap(), &row.id).await.unwrap();
+            // Like likes, the playlist reads back a few seconds late.
+            let mut after = vec![];
+            for _ in 0..10 {
+                after = rows(yt, list).await;
+                if after.len() == 1 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+            assert_eq!(after.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), [before[1].id.as_str()]);
+            eprintln!("row removed; left: {}", after[0].title);
+        };
+        // Always delete the scratch playlist, even when a check above failed.
+        let outcome = tokio::spawn(result).await;
+        let del = yt.post("playlist/delete", json!({ "playlistId": list }), "").await;
+        eprintln!("deleted scratch playlist: {}", del.is_ok());
+        assert!(!my_playlists(&yt).await.unwrap().iter().any(|p| p.playlist_id.as_deref() == Some(list.as_str())));
+        outcome.unwrap();
+    }
+}
+
+

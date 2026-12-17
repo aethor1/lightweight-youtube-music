@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { Disc3, Download, ListEnd, ListPlus, ListStart, Play, Shuffle, Trash2, User } from "@lucide/svelte";
+  import { Disc3, Download, Heart, HeartOff, ListEnd, ListMinus, ListPlus, ListStart, Play, Shuffle, Trash2, User } from "@lucide/svelte";
+  import { likes } from "$lib/likes.svelte";
   import { api } from "$lib/api";
   import { downloads } from "$lib/downloads.svelte";
-  import { loadTracks, nav, playItem } from "$lib/nav.svelte";
+  import { forgetBrowse, loadTracks, nav, playItem } from "$lib/nav.svelte";
   import { pop } from "$lib/spring";
   import { ui } from "$lib/ui.svelte";
   import PlaylistDialog from "./PlaylistDialog.svelte";
@@ -52,6 +53,22 @@
   const coll = $derived(it?.kind === "album" || it?.kind === "playlist");
   const artist = $derived(it?.artists.find((a) => a.id));
 
+  // "Remove from this playlist" only on playlists you own (asked each time: you may have just made one).
+  let owned = $state(false);
+  $effect(() => {
+    const entry = it?.entry;
+    owned = false;
+    if (!entry || !ui.loggedIn) return;
+    const list = entry.split("|")[0];
+    api.myPlaylists().then((ls) => (owned = it?.entry === entry && ls.some((l) => l.playlistId === list))).catch(() => {});
+  });
+  async function removeRow(x: NonNullable<typeof it>) {
+    await api.removeFromPlaylist(x.entry!, x.id);
+    forgetBrowse(`VL${x.entry!.split("|")[0]}`);
+    ui.removedEntry = x.entry!;
+    ui.notify("Removed from playlist");
+  }
+
   async function saveAsPlaylist(x: typeof it) {
     if (!x) return;
     if (!ui.loggedIn) return ui.notify("Sign in to make playlists");
@@ -75,6 +92,16 @@
         onclick={run(() => (ui.loggedIn ? (ui.playlistDialog = { items: [it] }) : ui.notify("Sign in to make playlists")))}
         ><ListPlus size={15} /> Add to playlist…</button
       >
+      {#if owned}
+        <button role="menuitem" onclick={run(() => removeRow(it))}><ListMinus size={15} /> Remove from this playlist</button>
+      {/if}
+      {#if likes.can(it)}
+        {#if likes.of(it)}
+          <button role="menuitem" onclick={run(() => likes.toggle(it))}><HeartOff size={15} /> Remove from Liked music</button>
+        {:else}
+          <button role="menuitem" onclick={run(() => likes.toggle(it))}><Heart size={15} /> Like</button>
+        {/if}
+      {/if}
       {#if artist || it.album?.id}<div class="sep"></div>{/if}
       {#if artist}
         <button role="menuitem" onclick={run(() => nav.go({ name: "browse", id: artist.id! }))}><User size={15} /> Go to artist</button>

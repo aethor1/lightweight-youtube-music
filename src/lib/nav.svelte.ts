@@ -61,6 +61,10 @@ export async function cachedBrowse(id: string, force = false): Promise<Page> {
   pages.set(id, p);
   return p;
 }
+/** After an edit: the next visit re-fetches this page. */
+export function forgetBrowse(id: string) {
+  pages.delete(id);
+}
 export function clearBrowseCache() {
   pages.clear();
 }

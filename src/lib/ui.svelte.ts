@@ -17,6 +17,8 @@ class Ui {
   searchQ = $state("");
   /** Home's greeting has scrolled out of view: the titlebar search bar gets wider. */
   pastGreeting = $state(false);
+  /** A playlist row just removed (its `entry`): the open page drops it. */
+  removedEntry = $state<string | null>(null);
 
   private tid = 0;
   notify(text: string) {

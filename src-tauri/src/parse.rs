@@ -193,6 +193,11 @@ pub fn responsive_item(r: &Value) -> Option<Item> {
         }
     }
     item.thumb = r.get("thumbnail").and_then(thumb);
+    // Only "LIKE" is trusted: signed out, every song reads as not liked.
+    item.liked = find(r.get("menu").unwrap_or(&Value::Null), "likeStatus").and_then(Value::as_str).filter(|l| *l == "LIKE").map(|_| true);
+    let set = s(r, &["playlistItemData", "playlistSetVideoId"]);
+    let list = find(r.get("overlay").unwrap_or(&Value::Null), "watchEndpoint").and_then(|w| s(w, &["playlistId"]));
+    item.entry = list.zip(set).map(|(l, s)| format!("{l}|{s}"));
     Some(item)
 }
 
@@ -656,6 +661,9 @@ mod tests {
         let p = page(&load("playlist"));
         summary(&p);
         assert_eq!(p.shelves[0].items.len(), 89);
+        let first = &p.shelves[0].items[0];
+        assert_eq!(first.entry.as_deref(), Some("RDCLAK5uy_kOeihDkxwRjMxrIyvzrY3K-iUiWeaxZhY|56B44F6D10557CC6"));
+        assert_eq!(first.liked, None); // signed-out fixture: "INDIFFERENT" isn't trusted
     }
 
     #[test]
