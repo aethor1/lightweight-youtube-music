@@ -125,8 +125,8 @@ async fn login(app: AppHandle) -> R<()> {
             let app = handle.clone();
             // Reading cookies from a page-load handler deadlocks on WebView2; hop threads.
             std::thread::spawn(move || {
-                let Ok(cookies) = win.cookies_for_url(Url::parse("https://music.youtube.com").unwrap()) else { return };
-                let header = cookies.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; ");
+                let Ok(cookies) = win.cookies() else { return };
+                let header = cookie_header(&cookies, "music.youtube.com");
                 let st = app.state::<AppState>();
                 if st.yt.set_cookie(Some(header.clone())) {
                     save_cookie(&st.data_dir, Some(&header));
@@ -138,6 +138,17 @@ async fn login(app: AppHandle) -> R<()> {
         .build()
         .map_err(e)?;
     Ok(())
+}
+
+/// `Cookie` header for `host`: a `.youtube.com` cookie counts for music.youtube.com.
+/// Not `cookies_for_url`: on macOS wry keeps exact-domain matches only, which drops SAPISID.
+fn cookie_header(cookies: &[tauri::webview::Cookie], host: &str) -> String {
+    cookies
+        .iter()
+        .filter(|c| c.domain().map(|d| d.trim_start_matches('.')).is_some_and(|d| host == d || host.ends_with(&format!(".{d}"))))
+        .map(|c| format!("{}={}", c.name(), c.value()))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 #[tauri::command]
@@ -518,6 +529,14 @@ pub fn run() {
                 show_main(_app);
             }
         });
+}
+
+#[test]
+fn cookie_header_matches_parent_domains() {
+    use tauri::webview::Cookie;
+    let c = |n: &'static str, d: &'static str| Cookie::build((n, "v")).domain(d).build();
+    let all = [c("SAPISID", ".youtube.com"), c("PREF", "music.youtube.com"), c("SID", ".google.com"), c("X", "notyoutube.com")];
+    assert_eq!(cookie_header(&all, "music.youtube.com"), "SAPISID=v; PREF=v");
 }
 
 #[cfg(test)]
