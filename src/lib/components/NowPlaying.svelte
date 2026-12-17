@@ -3,7 +3,7 @@
   import { settings } from "$lib/settings.svelte";
   import { fade } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
-  import { img } from "$lib/api";
+  import { api, img } from "$lib/api";
   import { nav } from "$lib/nav.svelte";
   import { player } from "$lib/player.svelte";
   import { ui, mac } from "$lib/ui.svelte";
@@ -14,6 +14,14 @@
   import QueueList from "./QueueList.svelte";
   import Scrubber from "./Scrubber.svelte";
   import Volume from "./Volume.svelte";
+
+  // Closed: once the fade is done, let the web view drop the art and images it decoded for it.
+  let wasOpen = false;
+  $effect(() => {
+    const open = ui.nowPlaying;
+    if (wasOpen && !open) setTimeout(() => api.trimMemory().catch(() => {}), 500);
+    wasOpen = open;
+  });
 
   // Short ease-out fade and nudge.
   function enter(_n: Element, { y = 10, delay = 0, duration = 200 }: { y?: number; delay?: number; duration?: number } = {}) {
@@ -83,7 +91,7 @@
                 <img
                   class="art"
                   class:paused={!player.snap.playing}
-                  src={img(cur?.thumb, Math.min(900, Math.floor((artWidth || 460) * 2)))}
+                  src={img(cur?.thumb, Math.min(900, Math.ceil((artWidth || 460) * devicePixelRatio)))}
                   loading="eager"
                   decoding="async"
                   alt=""

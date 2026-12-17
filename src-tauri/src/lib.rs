@@ -253,6 +253,22 @@ async fn rating(st: State<'_, AppState>, id: String) -> R<String> {
     catalog::rating(&st.yt, &id).await.map_err(e)
 }
 
+/// Drops the web view's in-memory cache: decoded art and images no longer on screen, which WebKit
+/// otherwise keeps until memory runs short. Called when Now Playing closes. macOS only.
+#[tauri::command]
+fn trim_memory(win: tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    let _ = win.with_webview(|w| unsafe {
+        use objc2_foundation::{NSDate, NSSet};
+        use objc2_web_kit::{WKWebView, WKWebsiteDataTypeMemoryCache};
+        let view = &*(w.inner() as *const WKWebView);
+        let types = NSSet::from_slice(&[WKWebsiteDataTypeMemoryCache]);
+        view.configuration().websiteDataStore().removeDataOfTypes_modifiedSince_completionHandler(&types, &NSDate::distantPast(), &block2::RcBlock::new(|| {}));
+    });
+    #[cfg(not(target_os = "macos"))]
+    let _ = win;
+}
+
 #[tauri::command]
 async fn rename_playlist(st: State<'_, AppState>, playlist_id: String, name: String) -> R<()> {
     catalog::rename_playlist(&st.yt, &playlist_id, &name).await.map_err(e)
@@ -585,7 +601,7 @@ pub fn run() {
             login, spotify_login, set_cookie, logout, account, home, search, browse, more, get_lyrics, get_palette, player_state, play,
             play_playlist, toggle, next, prev, seek, volume, jump, remove, move_item, enqueue, set_repeat, shuffle,
             discover, radio, my_playlists, create_playlist, add_to_playlist, rate, rating, remove_from_playlist,
-            rename_playlist, delete_playlist,
+            rename_playlist, delete_playlist, trim_memory,
             prewarm, queue_more, download, downloads, remove_download, downloads_size, remove_all_downloads,
             clear_cache, get_settings, set_settings
         ])

@@ -37,6 +37,12 @@ reqwest = { version = "0.13.5", default-features = false, features = ["json", "r
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 
+# Already in the tree through wry; used directly to drop WebKit's memory cache (lib.rs trim_memory).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-web-kit = { version = "0.3.2", features = ["WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWebsiteDataRecord"] }
+objc2-foundation = { version = "0.3.2", features = ["NSDate", "NSSet", "NSString"] }
+block2 = "0.6.2"
+
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

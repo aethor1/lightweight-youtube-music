@@ -113,6 +113,7 @@ export const api = {
   radio: (id: string) => invoke<Item[]>("radio", { id }),
   myPlaylists: () => invoke<Item[]>("my_playlists"),
   rate: (id: string, rating: Rating) => invoke<void>("rate", { id, rating }),
+  trimMemory: () => invoke<void>("trim_memory"),
   rating: (id: string) => invoke<Rating>("rating", { id }),
   renamePlaylist: (playlistId: string, name: string) => invoke<void>("rename_playlist", { playlistId, name }),
   deletePlaylist: (playlistId: string) => invoke<void>("delete_playlist", { playlistId }),
