@@ -6,10 +6,11 @@
     </linearGradient>
   </defs>
   <rect x="0" y="0" width="1024" height="1024" rx="232" fill="url(#g)"/>
-  <!-- Bold beamed note, sized to stay crisp down to 16px. -->
-  <g fill="#fff">
-    <path d="M392 262 L784 184 Q816 178 816 210 L816 660 L736 660 L736 330 L472 384 L472 700 L392 700 Z"/>
-    <ellipse cx="322" cy="712" rx="132" ry="104"/>
-    <ellipse cx="666" cy="662" rx="132" ry="104"/>
+  <!-- Bold beamed note, sized to stay crisp down to 16px. Each stem ends at its head's centre, just
+       inside the head's right edge, so no square stem corner pokes out; the note is centred. -->
+  <g fill="#fff" transform="translate(0 15)">
+    <path d="M392 262 L784 184 Q816 178 816 210 L816 662 L736 662 L736 330 L472 384 L472 712 L392 712 Z"/>
+    <ellipse cx="346" cy="712" rx="132" ry="104"/>
+    <ellipse cx="690" cy="662" rx="132" ry="104"/>
   </g>
 </svg>
