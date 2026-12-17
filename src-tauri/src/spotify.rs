@@ -150,7 +150,18 @@ async fn import(yt: &Arc<Yt>, dir: &Path, list: List) -> Result<Page> {
     }
 
     let found = list.songs.iter().filter(|s| matches.get(&key(s)).is_some_and(Option::is_some)).count();
-    let items: Vec<Item> = list.songs.iter().map(|s| matches.get(&key(s)).cloned().flatten().unwrap_or_else(|| in_spotify(s))).collect();
+    let items: Vec<Item> = list
+        .songs
+        .iter()
+        .map(|s| match matches.get(&key(s)).cloned().flatten() {
+            // A search's top-result card shows plays, not length: Spotify's length is the same song's.
+            Some(mut it) => {
+                it.duration.get_or_insert((s.ms / 1000) as u32);
+                it
+            }
+            None => in_spotify(s),
+        })
+        .collect();
     let header = Header {
         title: list.name,
         subtitle: format!("Spotify · {found} of {} songs on YouTube Music, the rest play in the Spotify app", list.songs.len()),
@@ -326,8 +337,9 @@ mod live {
     }
 }
 
+// Not named live_*: `cargo test spotify::live` would drive the real Spotify app too.
 #[cfg(test)]
-mod live_app {
+mod spotify_app_control {
     use super::*;
     use tokio::io::AsyncBufReadExt;
 
