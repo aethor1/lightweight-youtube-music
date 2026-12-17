@@ -1,4 +1,4 @@
-//! Windows System Media Transport Controls (media keys + the volume flyout card).
+//! OS media controls: Windows SMTC (media keys + the volume flyout card), macOS Now Playing.
 
 use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig};
 use std::{
@@ -20,13 +20,13 @@ pub enum Action {
     Seek(f64),
 }
 
-pub fn spawn(hwnd: usize, on_action: impl Fn(Action) + Send + 'static) -> Option<Sender<Upd>> {
+pub fn spawn(hwnd: Option<usize>, on_action: impl Fn(Action) + Send + 'static) -> Option<Sender<Upd>> {
     let (tx, rx) = mpsc::channel::<Upd>();
     let (ready_tx, ready_rx) = mpsc::channel::<bool>();
     std::thread::Builder::new()
         .name("smtc".into())
         .spawn(move || {
-            let cfg = PlatformConfig { display_name: "Music", dbus_name: "music_desktop", hwnd: Some(hwnd as *mut std::ffi::c_void) };
+            let cfg = PlatformConfig { display_name: "Music", dbus_name: "music_desktop", hwnd: hwnd.map(|h| h as *mut std::ffi::c_void) };
             let mut controls = match MediaControls::new(cfg) {
                 Ok(c) => c,
                 Err(_) => {

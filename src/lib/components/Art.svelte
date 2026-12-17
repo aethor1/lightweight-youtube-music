@@ -10,7 +10,7 @@
   }: { src: string | null | undefined; size?: number; round?: boolean; radius?: number; id?: string; wide?: boolean } = $props();
   let loaded = $state(false);
   let width = $state(0);
-  const url = $derived(width > 0 ? img(src, Math.min(size, Math.floor(width * 2))) : "");
+  const url = $derived(width > 0 ? img(src, Math.min(size, Math.ceil(width * devicePixelRatio))) : "");
   $effect(() => {
     void url;
     loaded = false;

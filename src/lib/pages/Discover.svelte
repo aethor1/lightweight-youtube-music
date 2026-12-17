@@ -1,6 +1,8 @@
 <script lang="ts">
   import { api, type Page } from "$lib/api";
   import Shelf from "$lib/components/Shelf.svelte";
+  import { settings } from "$lib/settings.svelte";
+  import Home from "./Home.svelte";
   import Skeleton from "./Skeleton.svelte";
 
   let page = $state<Page | null>(null);
@@ -25,6 +27,7 @@
 
 <div class="discover">
   <h1>Discover</h1>
+  {#if settings.s.minimalist}<Home part="recs" />{/if}
   {#if err}
     <div class="msg">
       <p>Couldn't load Discover.</p>

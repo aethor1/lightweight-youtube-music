@@ -37,7 +37,10 @@
 
 <svelte:window onpointerdown={(e) => { if (!root.contains(e.target as Node)) expanded = false; }} />
 
-<div class="account" bind:this={root} onfocusout={(e) => { if (!root.contains(e.relatedTarget as Node)) expanded = false; }}>
+<!-- Close when focus moves to something else. A null relatedTarget is a mouse press: WebKit doesn't focus
+     clicked buttons, so pressing a menu item would close the menu before its click; outside presses are
+     handled by the window pointerdown above. -->
+<div class="account" bind:this={root} onfocusout={(e) => { if (e.relatedTarget && !root.contains(e.relatedTarget as Node)) expanded = false; }}>
   <button class="avatar" bind:this={trigger} aria-label="Account" aria-expanded={expanded} aria-controls="account-menu" onkeydown={escape} onclick={() => (expanded = !expanded)}>
     {#if ui.loggedIn && ui.account?.photo}
       <Art src={ui.account.photo} size={64} round />

@@ -61,6 +61,10 @@ export async function cachedBrowse(id: string, force = false): Promise<Page> {
   pages.set(id, p);
   return p;
 }
+/** After an edit: the next visit re-fetches this page. */
+export function forgetBrowse(id: string) {
+  pages.delete(id);
+}
 export function clearBrowseCache() {
   pages.clear();
 }
@@ -101,7 +105,8 @@ export function open(it: Item, list?: Item[]) {
 export async function playItem(it: Item, shuffle = false) {
   if (it.kind === "song" || it.kind === "video") return api.play([it], 0, true);
   if (it.playlistId) return api.playPlaylist(it.playlistId, shuffle);
-  if (it.kind === "playlist") return api.playPlaylist(it.id, shuffle);
+  // Spotify imports have no YouTube Music playlist: load the page and play its tracks.
+  if (it.kind === "playlist" && !it.id.startsWith("spotify:")) return api.playPlaylist(it.id, shuffle);
   // Albums/artists without a playlist id: load the page and play its tracks.
   const p = await cachedBrowse(it.id);
   const tracks = p.shelves.find((s) => s.layout === "list")?.items ?? [];

@@ -9,13 +9,18 @@ mod models;
 mod palette;
 mod parse;
 mod resolver;
+mod spotify;
 mod stream;
 mod yt;
 
 use controller::{Controller, Repeat};
 use models::*;
 use parking_lot::Mutex;
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -80,12 +85,12 @@ pub fn big_thumb(url: &str) -> String {
 
 // ---- auth -----------------------------------------------------------------
 
-fn auth_path(dir: &PathBuf) -> PathBuf {
-    dir.join("auth.json")
-}
+/// Saved sessions in the data dir: YouTube Music's and Spotify's cookies.
+const YT_AUTH: &str = "auth.json";
+pub const SPOTIFY_AUTH: &str = "spotify.json";
 
-fn save_cookie(dir: &PathBuf, cookie: Option<&str>) {
-    let p = auth_path(dir);
+fn save_cookie(dir: &Path, file: &str, cookie: Option<&str>) {
+    let p = dir.join(file);
     match cookie {
         Some(c) => {
             let _ = std::fs::write(p, serde_json::json!({ "cookie": c }).to_string());
@@ -96,37 +101,38 @@ fn save_cookie(dir: &PathBuf, cookie: Option<&str>) {
     }
 }
 
-fn load_cookie(dir: &PathBuf) -> Option<String> {
-    let s = std::fs::read_to_string(auth_path(dir)).ok()?;
+pub fn load_cookie(dir: &Path, file: &str) -> Option<String> {
+    let s = std::fs::read_to_string(dir.join(file)).ok()?;
     let v: serde_json::Value = serde_json::from_str(&s).ok()?;
     v.get("cookie")?.as_str().map(str::to_string)
 }
 
-#[tauri::command]
-async fn login(app: AppHandle) -> R<()> {
-    if let Some(w) = app.get_webview_window("login") {
+/// Opens a sign-in window at `url`. Each time a page on `host` finishes loading, its cookies go to
+/// `done`, which returns true once they hold a session; the window then closes.
+fn sign_in(app: &AppHandle, label: &str, url: &str, host: &'static str, done: impl Fn(&AppHandle, String) -> bool + Send + Sync + 'static) -> R<()> {
+    if let Some(w) = app.get_webview_window(label) {
         let _ = w.set_focus();
         return Ok(());
     }
-    let url = Url::parse("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F").unwrap();
     let handle = app.clone();
-    WebviewWindowBuilder::new(&app, "login", WebviewUrl::External(url))
+    let done = Arc::new(done);
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(Url::parse(url).map_err(e)?))
         .title("Sign in")
         .inner_size(480.0, 700.0)
-        .center()
+        .center();
+    // WKWebView's default UA has no Safari token, so music.youtube.com answers "Your browser is deprecated".
+    #[cfg(target_os = "macos")]
+    let builder = builder.user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15");
+    builder
         .on_page_load(move |win, payload| {
-            if payload.event() != PageLoadEvent::Finished || payload.url().host_str() != Some("music.youtube.com") {
+            if payload.event() != PageLoadEvent::Finished || payload.url().host_str() != Some(host) {
                 return;
             }
-            let app = handle.clone();
+            let (app, done) = (handle.clone(), done.clone());
             // Reading cookies from a page-load handler deadlocks on WebView2; hop threads.
             std::thread::spawn(move || {
-                let Ok(cookies) = win.cookies_for_url(Url::parse("https://music.youtube.com").unwrap()) else { return };
-                let header = cookies.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; ");
-                let st = app.state::<AppState>();
-                if st.yt.set_cookie(Some(header.clone())) {
-                    save_cookie(&st.data_dir, Some(&header));
-                    let _ = app.emit("auth", true);
+                let Ok(cookies) = win.cookies() else { return };
+                if done(&app, cookie_header(&cookies, host)) {
                     let _ = win.close();
                 }
             });
@@ -137,10 +143,49 @@ async fn login(app: AppHandle) -> R<()> {
 }
 
 #[tauri::command]
+async fn login(app: AppHandle) -> R<()> {
+    let url = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F";
+    sign_in(&app, "login", url, "music.youtube.com", |app, header| {
+        let st = app.state::<AppState>();
+        let ok = st.yt.set_cookie(Some(header.clone()));
+        if ok {
+            save_cookie(&st.data_dir, YT_AUTH, Some(&header));
+            let _ = app.emit("auth", true);
+        }
+        ok
+    })
+}
+
+/// Spotify sign-in for importing playlists; the user signs in themselves, we keep the cookies (sp_dc).
+#[tauri::command]
+async fn spotify_login(app: AppHandle) -> R<()> {
+    let url = "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
+    sign_in(&app, "spotify-login", url, "open.spotify.com", |app, header| {
+        let ok = header.split("; ").any(|c| c.starts_with("sp_dc="));
+        if ok {
+            save_cookie(&app.state::<AppState>().data_dir, SPOTIFY_AUTH, Some(&header));
+            let _ = app.emit("spotify-auth", true);
+        }
+        ok
+    })
+}
+
+/// `Cookie` header for `host`: a `.youtube.com` cookie counts for music.youtube.com.
+/// Not `cookies_for_url`: on macOS wry keeps exact-domain matches only, which drops SAPISID.
+fn cookie_header(cookies: &[tauri::webview::Cookie], host: &str) -> String {
+    cookies
+        .iter()
+        .filter(|c| c.domain().map(|d| d.trim_start_matches('.')).is_some_and(|d| host == d || host.ends_with(&format!(".{d}"))))
+        .map(|c| format!("{}={}", c.name(), c.value()))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+#[tauri::command]
 fn set_cookie(app: AppHandle, st: State<AppState>, cookie: String) -> bool {
     let ok = st.yt.set_cookie(Some(cookie.trim().to_string()));
     if ok {
-        save_cookie(&st.data_dir, Some(cookie.trim()));
+        save_cookie(&st.data_dir, YT_AUTH, Some(cookie.trim()));
         let _ = app.emit("auth", true);
     }
     ok
@@ -149,7 +194,7 @@ fn set_cookie(app: AppHandle, st: State<AppState>, cookie: String) -> bool {
 #[tauri::command]
 fn logout(app: AppHandle, st: State<AppState>) {
     st.yt.set_cookie(None);
-    save_cookie(&st.data_dir, None);
+    save_cookie(&st.data_dir, YT_AUTH, None);
     // Clear the webview's Google session too, so the next login is a fresh one.
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.clear_all_browsing_data();
@@ -187,12 +232,62 @@ async fn my_playlists(st: State<'_, AppState>) -> R<Vec<Item>> {
 
 #[tauri::command]
 async fn create_playlist(st: State<'_, AppState>, title: String, video_ids: Vec<String>) -> R<String> {
-    catalog::create_playlist(&st.yt, &title, &video_ids).await.map_err(e)
+    let ids: Vec<String> = video_ids.into_iter().filter(|id| !spotify::is_spotify(id)).collect();
+    catalog::create_playlist(&st.yt, &title, &ids).await.map_err(e)
+}
+
+/// `rating`: "LIKE", "DISLIKE" or "INDIFFERENT" (clear).
+#[tauri::command]
+async fn rate(st: State<'_, AppState>, id: String, rating: String) -> R<()> {
+    if spotify::is_spotify(&id) {
+        return Err("Spotify songs can't be rated on YouTube Music".into());
+    }
+    catalog::rate(&st.yt, &id, &rating).await.map_err(e)
+}
+
+#[tauri::command]
+async fn rating(st: State<'_, AppState>, id: String) -> R<String> {
+    if spotify::is_spotify(&id) {
+        return Ok("INDIFFERENT".into());
+    }
+    catalog::rating(&st.yt, &id).await.map_err(e)
+}
+
+/// Drops the web view's in-memory cache: decoded art and images no longer on screen, which WebKit
+/// otherwise keeps until memory runs short. Called when Now Playing closes. macOS only.
+#[tauri::command]
+fn trim_memory(win: tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    let _ = win.with_webview(|w| unsafe {
+        use objc2_foundation::{NSDate, NSSet};
+        use objc2_web_kit::{WKWebView, WKWebsiteDataTypeMemoryCache};
+        let view = &*(w.inner() as *const WKWebView);
+        let types = NSSet::from_slice(&[WKWebsiteDataTypeMemoryCache]);
+        view.configuration().websiteDataStore().removeDataOfTypes_modifiedSince_completionHandler(&types, &NSDate::distantPast(), &block2::RcBlock::new(|| {}));
+    });
+    #[cfg(not(target_os = "macos"))]
+    let _ = win;
+}
+
+#[tauri::command]
+async fn rename_playlist(st: State<'_, AppState>, playlist_id: String, name: String) -> R<()> {
+    catalog::rename_playlist(&st.yt, &playlist_id, &name).await.map_err(e)
+}
+
+#[tauri::command]
+async fn delete_playlist(st: State<'_, AppState>, playlist_id: String) -> R<()> {
+    catalog::delete_playlist(&st.yt, &playlist_id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn remove_from_playlist(st: State<'_, AppState>, entry: String, video_id: String) -> R<()> {
+    catalog::remove_from_playlist(&st.yt, &entry, &video_id).await.map_err(e)
 }
 
 #[tauri::command]
 async fn add_to_playlist(st: State<'_, AppState>, playlist_id: String, video_ids: Vec<String>) -> R<()> {
-    catalog::add_to_playlist(&st.yt, &playlist_id, &video_ids).await.map_err(e)
+    let ids: Vec<String> = video_ids.into_iter().filter(|id| !spotify::is_spotify(id)).collect();
+    catalog::add_to_playlist(&st.yt, &playlist_id, &ids).await.map_err(e)
 }
 
 // ---- streaming / downloads / settings (owned by the playback engine) --------
@@ -212,7 +307,8 @@ fn queue_more(st: State<AppState>) {
 /// Save these songs for offline. Progress arrives as "download" events (DownloadEvt).
 #[tauri::command]
 fn download(st: State<AppState>, items: Vec<Item>) {
-    st.dl.start(items)
+    // Songs that play in the Spotify app can't be downloaded.
+    st.dl.start(items.into_iter().filter(|i| !spotify::is_spotify(&i.id)).collect())
 }
 
 #[tauri::command]
@@ -262,6 +358,9 @@ async fn search(st: State<'_, AppState>, q: String) -> R<Page> {
 
 #[tauri::command]
 async fn browse(st: State<'_, AppState>, id: String) -> R<Page> {
+    if spotify::is_spotify(&id) {
+        return spotify::browse(&st.data_dir, &id).await.map_err(e);
+    }
     st.yt.browse(&id).await.map_err(e)
 }
 
@@ -408,7 +507,7 @@ pub fn run() {
             let bin_dir = std::env::current_exe()?.parent().unwrap().to_path_buf();
 
             let yt = Arc::new(yt::Yt::new());
-            yt.set_cookie(load_cookie(&data_dir));
+            yt.set_cookie(load_cookie(&data_dir, YT_AUTH));
             let resolver = Arc::new(resolver::Resolver::new(yt.clone(), bin_dir, data_dir.clone()));
             {
                 let r = resolver.clone();
@@ -428,18 +527,21 @@ pub fn run() {
                 if let Some(icon) = app.default_window_icon() {
                     let _ = win.set_icon(icon.clone());
                 }
-                if let Ok(hwnd) = win.hwnd() {
-                    let c = ctl.clone();
-                    if let Some(tx) = media::spawn(hwnd.0 as usize, move |a| match a {
-                        media::Action::Play => c.set_playing(true),
-                        media::Action::Pause => c.set_playing(false),
-                        media::Action::Toggle => c.toggle(),
-                        media::Action::Next => c.next(),
-                        media::Action::Prev => c.prev(),
-                        media::Action::Seek(s) => c.seek(s),
-                    }) {
-                        let _ = ctl.media.set(tx);
-                    }
+                // Windows ties SMTC to the window handle; macOS (MPRemoteCommandCenter) needs none.
+                #[cfg(windows)]
+                let hwnd = win.hwnd().ok().map(|h| h.0 as usize);
+                #[cfg(not(windows))]
+                let hwnd = None;
+                let c = ctl.clone();
+                if let Some(tx) = media::spawn(hwnd, move |a| match a {
+                    media::Action::Play => c.set_playing(true),
+                    media::Action::Pause => c.set_playing(false),
+                    media::Action::Toggle => c.toggle(),
+                    media::Action::Next => c.next(),
+                    media::Action::Prev => c.prev(),
+                    media::Action::Seek(s) => c.seek(s),
+                }) {
+                    let _ = ctl.media.set(tx);
                 }
             }
 
@@ -496,14 +598,35 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            login, set_cookie, logout, account, home, search, browse, more, get_lyrics, get_palette, player_state, play,
+            login, spotify_login, set_cookie, logout, account, home, search, browse, more, get_lyrics, get_palette, player_state, play,
             play_playlist, toggle, next, prev, seek, volume, jump, remove, move_item, enqueue, set_repeat, shuffle,
-            discover, radio, my_playlists, create_playlist, add_to_playlist,
+            discover, radio, my_playlists, create_playlist, add_to_playlist, rate, rating, remove_from_playlist,
+            rename_playlist, delete_playlist, trim_memory,
             prewarm, queue_more, download, downloads, remove_download, downloads_size, remove_all_downloads,
             clear_cache, get_settings, set_settings
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, ev| {
+            if let tauri::RunEvent::Exit = ev {
+                if app.try_state::<AppState>().is_some_and(|st| st.ctl.release_spotify()) {
+                    tauri::async_runtime::block_on(spotify::command("pause"));
+                }
+            }
+            // Dock icon click after close-to-tray hid the window.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = ev {
+                show_main(app);
+            }
+        });
+}
+
+#[test]
+fn cookie_header_matches_parent_domains() {
+    use tauri::webview::Cookie;
+    let c = |n: &'static str, d: &'static str| Cookie::build((n, "v")).domain(d).build();
+    let all = [c("SAPISID", ".youtube.com"), c("PREF", "music.youtube.com"), c("SID", ".google.com"), c("X", "notyoutube.com")];
+    assert_eq!(cookie_header(&all, "music.youtube.com"), "SAPISID=v; PREF=v");
 }
 
 #[cfg(test)]

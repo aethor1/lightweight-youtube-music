@@ -1,0 +1,364 @@
+//! Spotify import. The `spotify` sidecar (src-tauri/spotify.py, SpotAPI) reads playlists as one-shot
+//! JSON; each song is matched on YouTube Music and played by the normal player. Songs YouTube Music
+//! doesn't have keep their `spotify:track:` id and play in the Spotify app (macOS, via AppleScript):
+//! SpotAPI can't stream audio itself. Browse ids: `spotify:library`, `spotify:liked`, a playlist URI or URL.
+
+use crate::{models::*, resolver, yt::Yt};
+use anyhow::{anyhow, bail, Result};
+use serde::{de::DeserializeOwned, Deserialize};
+use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+
+#[derive(Deserialize, Clone, Default)]
+struct Song {
+    #[serde(default)]
+    uri: String,
+    title: String,
+    artists: Vec<String>,
+    ms: u64,
+    #[serde(default)]
+    thumb: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct List {
+    name: String,
+    thumb: Option<String>,
+    songs: Vec<Song>,
+}
+
+#[derive(Deserialize)]
+struct Saved {
+    uri: String,
+    name: String,
+    #[serde(default)]
+    thumb: Option<String>,
+}
+
+/// Spotify's own Liked Songs artwork.
+const LIKED_ART: &str = "https://misc.scdn.co/liked-songs/liked-songs-300.png";
+
+/// Spotify song -> its YouTube Music match (None: searched, not there), kept so re-imports skip the search.
+const MATCHES: &str = "spotify_matches.json";
+
+/// Not a YouTube id: YouTube-only paths (streaming, downloads, radio, playlists) skip these.
+pub fn is_spotify(id: &str) -> bool {
+    id.starts_with("spotify:") || id.contains("open.spotify.com/")
+}
+
+pub async fn browse(dir: &Path, id: &str) -> Result<Page> {
+    // Signed out on purpose: one search per song would otherwise fill the user's YouTube search history.
+    let yt = &Arc::new(Yt::new());
+    match id {
+        "spotify:library" => library(dir).await,
+        "spotify:liked" => {
+            let list: List = sidecar(dir, &["liked"]).await?;
+            import(yt, dir, List { thumb: Some(LIKED_ART.into()), ..list }).await
+        }
+        _ => import(yt, dir, sidecar(dir, &["tracks", id]).await?).await,
+    }
+}
+
+async fn sidecar<T: DeserializeOwned>(dir: &Path, args: &[&str]) -> Result<T> {
+    let bin = std::env::current_exe()?.with_file_name(format!("spotify{}", std::env::consts::EXE_SUFFIX));
+    if !bin.exists() {
+        bail!("Spotify import isn't included in this build");
+    }
+    let mut c = resolver::cmd(&bin);
+    c.args(args);
+    if let Some(cookie) = crate::load_cookie(dir, crate::SPOTIFY_AUTH) {
+        c.env("SPOTIFY_COOKIE", cookie); // env, not argv: other processes can read argv
+    }
+    let out = tokio::time::timeout(Duration::from_secs(300), c.output()).await.map_err(|_| anyhow!("Spotify took too long"))??;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        bail!("{}", err.lines().last().unwrap_or("Spotify import failed"));
+    }
+    Ok(serde_json::from_slice(&out.stdout)?)
+}
+
+async fn library(dir: &Path) -> Result<Page> {
+    let saved: Vec<Saved> = sidecar(dir, &["playlists"]).await?;
+    let card = |id: String, title: String, thumb: Option<String>| Item { kind: Kind::Playlist, id, title, subtitle: "Spotify".into(), thumb, ..Default::default() };
+    let items = std::iter::once(card("spotify:liked".into(), "Liked Songs".into(), Some(LIKED_ART.into())))
+        .chain(saved.into_iter().map(|p| card(p.uri, p.name, p.thumb)))
+        .collect();
+    Ok(Page { shelves: vec![Shelf { layout: "grid".into(), items, ..Default::default() }], ..Default::default() })
+}
+
+fn key(s: &Song) -> String {
+    format!("{} - {}", s.artists.join(", "), s.title).to_lowercase()
+}
+
+/// A title without its "(feat. …)", "[From …]" or " - Remastered" tail, lowercased.
+fn base_title(t: &str) -> String {
+    let t = t.to_lowercase();
+    let cut = t.find(['(', '[']).into_iter().chain(t.find(" - ")).min().unwrap_or(t.len());
+    let base = t[..cut].trim();
+    if base.is_empty() { t.trim().to_string() } else { base.to_string() }
+}
+
+/// The search result that is this song: a Song with the same title by one of its artists. Without an
+/// artist match only a near-identical length (±3 s) counts, so a cover isn't picked. A length that's
+/// off by more counts against a candidate; an unknown one doesn't. Ties keep YouTube Music's order.
+fn best(page: &Page, s: &Song) -> Option<Item> {
+    let title = base_title(&s.title);
+    let want: Vec<String> = s.artists.iter().map(|a| a.to_lowercase()).filter(|a| !a.is_empty()).collect();
+    let secs = (s.ms / 1000) as i64;
+    page.shelves
+        .iter()
+        .flat_map(|sh| &sh.items)
+        .filter(|i| i.kind == Kind::Song && base_title(&i.title) == title)
+        .map(|i| {
+            let names = i.artists.iter().map(|a| a.name.to_lowercase()).collect::<Vec<_>>().join(", ");
+            let artist = want.iter().any(|w| names.contains(w.as_str()));
+            let near = i.duration.map(|d| (d as i64 - secs).abs() <= 3);
+            (artist, near, i)
+        })
+        .filter(|(artist, near, _)| *artist || *near == Some(true))
+        .min_by_key(|(artist, near, _)| (!artist, *near == Some(false)))
+        .map(|(_, _, i)| i.clone())
+}
+
+async fn import(yt: &Arc<Yt>, dir: &Path, list: List) -> Result<Page> {
+    let path = dir.join(MATCHES);
+    let mut matches: HashMap<String, Option<Item>> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+
+    // Search what isn't matched yet, a few at a time so YouTube Music doesn't throttle us.
+    let sem = Arc::new(tokio::sync::Semaphore::new(6));
+    let mut jobs = tokio::task::JoinSet::new();
+    for s in &list.songs {
+        let k = key(s);
+        if matches.contains_key(&k) {
+            continue;
+        }
+        let (yt, sem, q) = (yt.clone(), sem.clone(), format!("{} {}", s.title, s.artists.first().map_or("", String::as_str)));
+        let s = s.clone();
+        jobs.spawn(async move {
+            let _p = sem.acquire().await;
+            // A failed search isn't remembered as "not there": it's tried again next import.
+            yt.search(&q).await.ok().map(|page| (k, best(&page, &s)))
+        });
+    }
+    let searched = !jobs.is_empty();
+    while let Some(r) = jobs.join_next().await {
+        if let Ok(Some((k, m))) = r {
+            matches.insert(k, m);
+        }
+    }
+    if searched {
+        let _ = std::fs::write(&path, serde_json::to_vec(&matches)?);
+    }
+
+    let found = list.songs.iter().filter(|s| matches.get(&key(s)).is_some_and(Option::is_some)).count();
+    let items: Vec<Item> = list.songs.iter().map(|s| matches.get(&key(s)).cloned().flatten().unwrap_or_else(|| in_spotify(s))).collect();
+    let header = Header {
+        title: list.name,
+        subtitle: format!("Spotify · {found} of {} songs on YouTube Music, the rest play in the Spotify app", list.songs.len()),
+        thumb: list.thumb,
+        ..Default::default()
+    };
+    Ok(Page { header: Some(header), shelves: vec![Shelf { layout: "list".into(), items, ..Default::default() }], ..Default::default() })
+}
+
+/// A song YouTube Music lacks: it keeps its Spotify id and plays in the Spotify app.
+fn in_spotify(s: &Song) -> Item {
+    Item {
+        kind: Kind::Song,
+        id: s.uri.clone(),
+        title: s.title.clone(),
+        artists: s.artists.iter().map(|a| Link { name: a.clone(), id: None }).collect(),
+        album: Some(Link { name: "Plays in Spotify".into(), id: None }),
+        duration: Some((s.ms / 1000) as u32),
+        thumb: s.thumb.clone(),
+        ..Default::default()
+    }
+}
+
+// ---- the Spotify app (macOS AppleScript) ----------------------------------------
+
+async fn osa(script: &str) -> Result<String> {
+    let out = tokio::process::Command::new("osascript").arg("-e").arg(script).kill_on_drop(true).output().await?;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Plays `uri` in the Spotify app (launching it) and returns once it's really that song: right after
+/// launch Spotify drops or replaces the request, and a free account may play an ad first.
+/// Gives up (Ok(false)) as soon as `wanted` says the song was skipped meanwhile.
+pub async fn play(uri: &str, wanted: impl Fn() -> bool) -> Result<bool> {
+    if uri.is_empty() || !uri.chars().all(|c| c.is_ascii_alphanumeric() || c == ':') {
+        bail!("not a Spotify song");
+    }
+    for i in 0..60 {
+        if !wanted() {
+            return Ok(false);
+        }
+        let cur = match osa(r#"tell application "Spotify" to return id of current track"#).await {
+            Ok(cur) => cur,
+            // -1743: the user declined "Music wants to control Spotify".
+            Err(e) if e.to_string().contains("-1743") => bail!("allow Music to control Spotify in System Settings → Privacy & Security → Automation"),
+            Err(_) => String::new(), // still launching
+        };
+        if cur == uri {
+            return Ok(true);
+        }
+        if i % 3 == 0 && !cur.starts_with("spotify:ad:") {
+            let _ = osa(&format!(r#"tell application "Spotify" to play track "{uri}""#)).await;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    bail!("Spotify didn't start it. Is the Spotify app signed in?")
+}
+
+pub struct Now {
+    pub id: String,
+    pub pos: f64,
+    pub playing: bool,
+}
+
+/// Reports what the Spotify app plays once a second, as `id|ms|state` lines on stderr ("quit" once it
+/// has quit). One long-lived osascript: a process per poll would cost ~6% of a core.
+/// Checks `is running` first, since addressing Spotify would relaunch it. Killed when dropped.
+pub fn watch() -> Result<tokio::process::Child> {
+    let script = r#"repeat
+if application "Spotify" is running then
+tell application "Spotify" to set s to (id of current track) & "|" & ((player position * 1000) as integer) & "|" & (player state as string)
+else
+set s to "quit"
+end if
+log s
+delay 1
+end repeat"#;
+    Ok(tokio::process::Command::new("osascript").arg("-e").arg(script).stderr(std::process::Stdio::piped()).kill_on_drop(true).spawn()?)
+}
+
+/// One `watch` line; None once Spotify has quit.
+pub fn parse(line: &str) -> Option<Now> {
+    let mut p = line.splitn(3, '|');
+    let (Some(id), Some(ms), Some(state)) = (p.next(), p.next(), p.next()) else { return None };
+    Some(Now { id: id.into(), pos: ms.parse::<f64>().unwrap_or(0.0) / 1000.0, playing: state == "playing" })
+}
+
+/// `pause`, `play`, `set player position to 30`, ... Does nothing if Spotify isn't running.
+pub async fn command(c: &str) {
+    let _ = osa(&format!(r#"if application "Spotify" is running then tell application "Spotify" to {c}"#)).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(id: &str, artist: &str, secs: Option<u32>) -> Item {
+        let title = if id == "other" { "Starving Artist" } else { "Get Lucky (feat. Pharrell Williams)" };
+        Item { kind: Kind::Song, id: id.into(), title: title.into(), artists: vec![Link { name: artist.into(), id: None }], duration: secs, ..Default::default() }
+    }
+
+    #[test]
+    fn base_titles() {
+        assert_eq!(base_title("VOGUE (feat. Tame Impala & FKA Twigs)"), "vogue");
+        assert_eq!(base_title("Flower In A Hurricane [From GTAVI] (feat. SZA)"), "flower in a hurricane");
+        assert_eq!(base_title("Song - Remastered 2011"), "song");
+        assert_eq!(base_title("(I Can't Get No) Satisfaction"), "(i can't get no) satisfaction");
+    }
+
+    #[test]
+    fn best_prefers_the_artist_then_the_closest_length() {
+        let page = Page {
+            shelves: vec![Shelf {
+                items: vec![
+                    Item { kind: Kind::Video, ..song("video", "Daft Punk", Some(369)) },
+                    song("other", "Daft Punk", Some(369)),
+                    song("no-length", "Daft Punk", None),
+                    song("cover", "Some Band", Some(250)),
+                    song("radio-edit", "Daft Punk", Some(248)),
+                    song("album", "Daft Punk", Some(369)),
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let s = |artist: &str, ms| Song { title: "Get Lucky [Radio Edit]".into(), artists: vec![artist.into()], ms, ..Default::default() };
+        // Same artist and length but another title never wins; an unknown length isn't a penalty.
+        assert_eq!(best(&page, &s("Daft Punk", 369_626)).unwrap().id, "no-length");
+        assert_eq!(best(&page, &s("DAFT PUNK", 248_000)).unwrap().id, "no-length");
+        // No artist match: only a near-identical length is trusted.
+        assert_eq!(best(&page, &s("Unknown", 251_000)).unwrap().id, "cover");
+        assert!(best(&page, &s("Unknown", 300_000)).is_none());
+    }
+
+    #[test]
+    fn watch_lines() {
+        let n = parse("spotify:track:abc|61234|playing").unwrap();
+        assert_eq!((n.id.as_str(), n.pos, n.playing), ("spotify:track:abc", 61.234, true));
+        assert!(!parse("spotify:ad:x|0|paused").unwrap().playing);
+        assert!(parse("quit").is_none());
+    }
+
+    #[test]
+    fn missing_songs_play_in_spotify() {
+        let s = Song { uri: "spotify:track:abc".into(), title: "Nicole Kidman".into(), artists: vec!["ADÉLA".into()], ms: 181_500, thumb: None };
+        let it = in_spotify(&s);
+        assert!(is_spotify(&it.id) && it.id == "spotify:track:abc");
+        assert_eq!((it.kind, it.duration, it.artists[0].name.as_str()), (Kind::Song, Some(181), "ADÉLA"));
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    /// Needs the sidecar next to the test binary: cp target/debug/spotify target/debug/deps/
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn public_playlist() {
+        let dir = std::env::temp_dir().join("music-spotify-e2e");
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = std::time::Instant::now();
+        let p = browse(&dir, "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=x").await.unwrap();
+        let h = p.header.unwrap();
+        eprintln!("{} | {} | {}ms", h.title, h.subtitle, t.elapsed().as_millis());
+        for i in &p.shelves[0].items {
+            eprintln!("  {} - {} ({:?}s)", i.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "), i.title, i.duration);
+        }
+        assert!(p.shelves[0].items.len() >= 40);
+    }
+}
+
+#[cfg(test)]
+mod live_app {
+    use super::*;
+    use tokio::io::AsyncBufReadExt;
+
+    /// Drives the real Spotify app: play, pause, a track's end, and giving up when skipped.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn spotify_app() {
+        let (a, dur) = ("spotify:track:5Rxt8qv4DGDbypKLHSDI5i", 364.0);
+        let t = std::time::Instant::now();
+        assert!(play(a, || true).await.unwrap());
+        eprintln!("playing after {}ms", t.elapsed().as_millis());
+        let mut w = watch().unwrap();
+        let mut lines = tokio::io::BufReader::new(w.stderr.take().unwrap()).lines();
+        eprintln!("1: {}", lines.next_line().await.unwrap().unwrap());
+        command("pause").await;
+        lines.next_line().await.unwrap().unwrap();
+        eprintln!("after pause: {}", lines.next_line().await.unwrap().unwrap());
+        command("play").await;
+        command(&format!("set player position to {}", dur - 6.0)).await;
+        lines.next_line().await.unwrap().unwrap();
+        for i in 0..15 {
+            let l = lines.next_line().await.unwrap().unwrap();
+            eprintln!("end {i}: {l}");
+            if !l.starts_with(a) {
+                break;
+            }
+        }
+        // A skip while Spotify is starting a song stops the attempt at once.
+        let t = std::time::Instant::now();
+        assert!(!play("spotify:track:3UAB5IGVkLgBHxn5vzEn2w", || false).await.unwrap());
+        assert!(t.elapsed().as_millis() < 100);
+        command("pause").await;
+    }
+}

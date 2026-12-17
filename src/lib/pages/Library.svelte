@@ -1,16 +1,18 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
   import { LogIn } from "@lucide/svelte";
   import { api, type Page, type Shelf as S } from "$lib/api";
   import { downloads } from "$lib/downloads.svelte";
   import { cachedBrowse, nav } from "$lib/nav.svelte";
-  import { ui } from "$lib/ui.svelte";
+  import { ui, mac } from "$lib/ui.svelte";
+  import { settings } from "$lib/settings.svelte";
   import Shelf from "$lib/components/Shelf.svelte";
   import Skeleton from "./Skeleton.svelte";
 
   let { tab: initial = "playlists", onPasteCookie }: { tab?: string; onPasteCookie: () => void } = $props();
 
-  const tabs = [
+  const youtube = [
     { key: "playlists", label: "Playlists", id: "FEmusic_liked_playlists" },
     { key: "liked", label: "Liked songs", id: "VLLM" },
     { key: "songs", label: "Songs", id: "FEmusic_liked_videos" },
@@ -19,6 +21,9 @@
     { key: "history", label: "History", id: "FEmusic_history" },
     { key: "downloads", label: "Downloads", id: "" },
   ];
+  // Settings → Library picks the source. The Spotify reader ships in the macOS build only (tauri.macos.conf.json).
+  const spotify = $derived(mac && settings.s.spotifyLibrary);
+  const tabs = $derived(spotify ? [{ key: "spotify", label: "Playlists", id: "spotify:library" }, youtube[youtube.length - 1]] : youtube);
   let tab = $state(untrack(() => initial));
   let page = $state<Page | null>(null);
   let err = $state("");
@@ -26,19 +31,31 @@
   let reload = $state(0);
   const els: HTMLButtonElement[] = $state([]);
   const ti = $derived(Math.max(0, tabs.findIndex((t) => t.key === tab)));
+  const cur = $derived(tabs[ti].key);
   const bar = $derived(els[ti] ? { x: els[ti].offsetLeft, w: els[ti].offsetWidth } : { x: 0, w: 0 });
 
   $effect(() => {
-    if (!ui.loggedIn) return;
+    if (!ui.loggedIn && !spotify) return;
     void reload;
+    void ui.libraryRev;
     const t = tabs[ti];
     page = null;
     err = "";
     if (!t.id) return;
     cachedBrowse(t.id, true)
-      .then((p) => tab === t.key && (page = p))
+      .then((p) => cur === t.key && (page = p))
       .catch((e) => (err = String(e)));
   });
+
+  // Spotify sign-in finished in its own window: list the playlists.
+  $effect(() => {
+    const un = listen("spotify-auth", () => reload++);
+    return () => void un.then((f) => f());
+  });
+  function openSpotify(e: KeyboardEvent & { currentTarget: HTMLInputElement }) {
+    const link = e.currentTarget.value.trim();
+    if (e.key === "Enter" && link) nav.go({ name: "browse", id: link });
+  }
 
   const dlShelf = $derived<S>({ title: "", layout: "list", items: downloads.items, continuation: null });
   function playDownloads() {
@@ -53,7 +70,7 @@
 
 <div class="lib">
   <h1>Library</h1>
-  {#if !ui.loggedIn}
+  {#if !ui.loggedIn && !spotify}
     <div class="gate">
       <h2>Sign in to see your library</h2>
       <p>Your playlists, liked songs, albums and history from YouTube Music.</p>
@@ -66,19 +83,29 @@
   {:else}
     <div class="tabs">
       {#each tabs as t, i}
-        <button bind:this={els[i]} class:on={t.key === tab} onclick={() => pick(t.key)}>{t.label}</button>
+        <button bind:this={els[i]} class:on={t.key === cur} onclick={() => pick(t.key)}>{t.label}</button>
       {/each}
       <div class="bar" style:transform="translateX({bar.x}px)" style:width="{bar.w}px"></div>
     </div>
-    {#if tab === "downloads"}
+    {#if cur === "spotify"}
+      <input class="link" placeholder="Paste a Spotify playlist link and press Enter" aria-label="Spotify playlist link" onkeydown={openSpotify} />
+    {/if}
+    {#if cur === "downloads"}
       {@render downloadsView()}
+    {:else if err && cur === "spotify"}
+      <div class="gate">
+        <h2>Sign in to Spotify</h2>
+        <p>See your Spotify playlists and liked songs. They play here, from YouTube Music.</p>
+        <button onclick={() => api.spotifyLogin().catch((e) => ui.notify(String(e)))}><LogIn size={16} /> Sign in to Spotify</button>
+        {#if !err.startsWith("LoginExpired")}<p class="note">{err}</p>{/if}
+      </div>
     {:else if err}
       <p class="err">{err}</p>
       <button class="retry" onclick={() => reload++}>Retry</button>
     {:else if !page}
       <Skeleton rows={1} />
     {:else}
-      {#key tab}
+      {#key cur}
         <div>
           {#each page.shelves as s, i (s.title + i)}
             <Shelf shelf={{ ...s, title: page.shelves.length > 1 ? s.title : "" }} wrap />
@@ -186,6 +213,21 @@
   }
   .err {
     color: var(--text-2);
+  }
+  .note {
+    margin: 16px 0 0;
+    font-size: 12.5px;
+  }
+  .link {
+    width: min(440px, 100%);
+    height: 40px;
+    margin-bottom: 24px;
+    padding: 0 16px;
+    border-radius: 99px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--text);
+    font-size: 13.5px;
   }
   .retry,
   .pill {

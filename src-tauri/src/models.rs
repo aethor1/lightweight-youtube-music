@@ -42,6 +42,10 @@ pub struct Item {
     pub thumb: Option<String>,
     /// For albums/playlists: the playlist id used to start playback.
     pub playlist_id: Option<String>,
+    /// A song row of a playlist: "playlistId|setVideoId", what removing that row needs.
+    pub entry: Option<String>,
+    /// "LIKE" or "DISLIKE" when YouTube Music says so; None when it's not known.
+    pub rating: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -99,6 +103,10 @@ pub struct Settings {
     pub reduce_motion: bool,
     pub show_greeting: bool,
     pub now_endpoint: bool,
+    /// macOS: Library shows Spotify playlists (imported, played from YouTube Music) instead of YouTube Music's.
+    pub spotify_library: bool,
+    /// Home shows only your playlists; Home's recommendations move to Discover.
+    pub minimalist: bool,
 }
 
 impl Default for Settings {
@@ -115,6 +123,8 @@ impl Default for Settings {
             reduce_motion: false,
             show_greeting: true,
             now_endpoint: true,
+            spotify_library: false,
+            minimalist: false,
         }
     }
 }

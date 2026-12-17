@@ -9,7 +9,7 @@
   import { nav } from "$lib/nav.svelte";
   import { player } from "$lib/player.svelte";
   import { installCssSprings } from "$lib/spring";
-  import { ui } from "$lib/ui.svelte";
+  import { ui, mac } from "$lib/ui.svelte";
   import { settings } from "$lib/settings.svelte";
   import Titlebar from "$lib/components/Titlebar.svelte";
   import SearchPopup from "$lib/components/SearchPopup.svelte";
@@ -88,7 +88,7 @@
     ui.nowPlaying = false;
     ui.mini = true;
     await win.setMinSize(new LogicalSize(320, 110));
-    await win.setSize(new LogicalSize(400, 116));
+    await win.setSize(new LogicalSize(mac ? 466 : 400, 116)); // mac: +66px for the traffic-light gutter
     await win.setAlwaysOnTop(true);
     await win.setResizable(false);
   }
@@ -107,7 +107,8 @@
   }
   function keys(e: KeyboardEvent) {
     if (ui.searchOpen || cookieOpen) return;
-    if (settings.s.inAppShortcuts && e.ctrlKey && e.key.toLowerCase() === "k") {
+    const mod = e.ctrlKey || e.metaKey; // Cmd on macOS
+    if (settings.s.inAppShortcuts && mod && e.key.toLowerCase() === "k") {
       e.preventDefault();
       ui.nowPlaying = false;
       ui.searchOpen = true;
@@ -127,15 +128,15 @@
       player.toggle();
     } else if (e.key === "ArrowRight" && e.shiftKey) player.seek(player.pos + 10);
     else if (e.key === "ArrowLeft" && e.shiftKey) player.seek(player.pos - 10);
-    else if (e.key === "ArrowRight" && e.ctrlKey) player.next();
-    else if (e.key === "ArrowLeft" && e.ctrlKey) player.prev();
-    else if (e.key === "l" && e.ctrlKey) {
+    else if (e.key === "ArrowRight" && mod) player.next();
+    else if (e.key === "ArrowLeft" && mod) player.prev();
+    else if (e.key === "l" && mod) {
       e.preventDefault();
       if (player.current) {
         ui.npTab = "lyrics";
         ui.nowPlaying = !ui.nowPlaying;
       }
-    } else if (e.key === "f" && e.ctrlKey) {
+    } else if (e.key === "f" && mod) {
       e.preventDefault();
       ui.nowPlaying = false;
       ui.searchOpen = true;

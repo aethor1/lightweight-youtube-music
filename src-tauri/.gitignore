@@ -6,5 +6,5 @@
 # will have schema files for capabilities auto-completion
 /gen/schemas
 
-# Sidecar binaries are fetched by scripts/fetch-binaries.ps1
-/binaries/*.exe
+# Sidecar binaries are fetched by scripts/fetch-binaries.ps1 / .sh
+/binaries/

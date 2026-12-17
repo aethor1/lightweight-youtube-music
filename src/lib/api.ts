@@ -20,6 +20,8 @@ export interface Settings {
   reduceMotion: boolean;
   showGreeting: boolean;
   nowEndpoint: boolean;
+  spotifyLibrary: boolean;
+  minimalist: boolean;
 }
 
 export interface DownloadEvt {
@@ -43,7 +45,13 @@ export interface Item {
   duration: number | null;
   thumb: string | null;
   playlistId: string | null;
+  /** A row of a playlist: "playlistId|setVideoId", what removing that row needs. */
+  entry?: string | null;
+  /** "LIKE" or "DISLIKE" when YouTube Music says so; null when not known. */
+  rating?: Rating | null;
 }
+
+export type Rating = "LIKE" | "DISLIKE" | "INDIFFERENT";
 
 export interface Shelf {
   title: string;
@@ -105,6 +113,12 @@ export const api = {
   discover: () => invoke<Page>("discover"),
   radio: (id: string) => invoke<Item[]>("radio", { id }),
   myPlaylists: () => invoke<Item[]>("my_playlists"),
+  rate: (id: string, rating: Rating) => invoke<void>("rate", { id, rating }),
+  trimMemory: () => invoke<void>("trim_memory"),
+  rating: (id: string) => invoke<Rating>("rating", { id }),
+  renamePlaylist: (playlistId: string, name: string) => invoke<void>("rename_playlist", { playlistId, name }),
+  deletePlaylist: (playlistId: string) => invoke<void>("delete_playlist", { playlistId }),
+  removeFromPlaylist: (entry: string, videoId: string) => invoke<void>("remove_from_playlist", { entry, videoId }),
   createPlaylist: (title: string, videoIds: string[]) => invoke<string>("create_playlist", { title, videoIds }),
   addToPlaylist: (playlistId: string, videoIds: string[]) => invoke<void>("add_to_playlist", { playlistId, videoIds }),
   /** Resolve a song's stream ahead of time (hover). Fire-and-forget. */
@@ -127,6 +141,7 @@ export const api = {
   palette: (url: string) => invoke<[number, number, number][]>("get_palette", { url }),
   account: () => invoke<Account | null>("account"),
   login: () => invoke<void>("login"),
+  spotifyLogin: () => invoke<void>("spotify_login"),
   logout: () => invoke<void>("logout"),
   setCookie: (cookie: string) => invoke<boolean>("set_cookie", { cookie }),
 

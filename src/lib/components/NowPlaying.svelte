@@ -3,10 +3,10 @@
   import { settings } from "$lib/settings.svelte";
   import { fade } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
-  import { img } from "$lib/api";
+  import { api, img } from "$lib/api";
   import { nav } from "$lib/nav.svelte";
   import { player } from "$lib/player.svelte";
-  import { ui } from "$lib/ui.svelte";
+  import { ui, mac } from "$lib/ui.svelte";
   import Artists from "./Artists.svelte";
   import Controls from "./Controls.svelte";
   import FluidBackground from "./FluidBackground.svelte";
@@ -14,6 +14,14 @@
   import QueueList from "./QueueList.svelte";
   import Scrubber from "./Scrubber.svelte";
   import Volume from "./Volume.svelte";
+
+  // Closed: once the fade is done, let the web view drop the art and images it decoded for it.
+  let wasOpen = false;
+  $effect(() => {
+    const open = ui.nowPlaying;
+    if (wasOpen && !open) setTimeout(() => api.trimMemory().catch(() => {}), 500);
+    wasOpen = open;
+  });
 
   // Short ease-out fade and nudge.
   function enter(_n: Element, { y = 10, delay = 0, duration = 200 }: { y?: number; delay?: number; duration?: number } = {}) {
@@ -64,7 +72,7 @@
   <div class="np" class:reduced={settings.s.reduceMotion} in:fade={{ duration: settings.s.reduceMotion ? 0 : 280 }} out:fade={{ duration: settings.s.reduceMotion ? 0 : 200 }}>
     <FluidBackground art={cur?.thumb ?? ""} />
 
-    <div class="top" data-tauri-drag-region>
+    <div class="top" class:mac data-tauri-drag-region>
       <button class="close press" onclick={() => (ui.nowPlaying = false)} aria-label="Close" in:enter|global={{ y: -8, delay: 20 }}>
         <ChevronDown size={22} />
       </button>
@@ -83,7 +91,7 @@
                 <img
                   class="art"
                   class:paused={!player.snap.playing}
-                  src={img(cur?.thumb, Math.min(900, Math.floor((artWidth || 460) * 2)))}
+                  src={img(cur?.thumb, Math.min(900, Math.ceil((artWidth || 460) * devicePixelRatio)))}
                   loading="eager"
                   decoding="async"
                   alt=""
@@ -140,6 +148,10 @@
     justify-content: space-between;
     height: 64px;
     padding: 10px 150px 0 24px;
+  }
+  /* Traffic lights on the left instead of window buttons on the right. */
+  .top.mac {
+    padding: 10px 24px 0 86px;
   }
   .close {
     width: 38px;

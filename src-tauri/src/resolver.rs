@@ -16,8 +16,10 @@ use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use std::env::consts::EXE_SUFFIX as EXE;
 use tokio::process::Command;
 
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// googlevideo serves token-less ANDROID_VR URLs only below this offset.
 pub const HEAD_LIMIT: u64 = 1 << 20;
@@ -68,7 +70,7 @@ impl Src {
     }
 }
 
-fn cmd(path: &PathBuf) -> Command {
+pub fn cmd(path: &PathBuf) -> Command {
     let mut c = Command::new(path);
     #[cfg(windows)]
     c.creation_flags(CREATE_NO_WINDOW);
@@ -97,10 +99,10 @@ pub struct Resolver {
 impl Resolver {
     pub fn new(yt: Arc<Yt>, bin_dir: PathBuf, data_dir: PathBuf) -> Self {
         // yt-dlp needs to live somewhere writable so it can self-update.
-        let bundled = bin_dir.join("yt-dlp.exe");
+        let bundled = bin_dir.join(format!("yt-dlp{EXE}"));
         let local_bin = data_dir.join("bin");
         let _ = std::fs::create_dir_all(&local_bin);
-        let ytdlp = local_bin.join("yt-dlp.exe");
+        let ytdlp = local_bin.join(format!("yt-dlp{EXE}"));
         if !ytdlp.exists() && bundled.exists() {
             let _ = std::fs::copy(&bundled, &ytdlp);
         }
@@ -108,7 +110,7 @@ impl Resolver {
         Self {
             yt,
             ytdlp,
-            deno: bin_dir.join("deno.exe"),
+            deno: bin_dir.join(format!("deno{EXE}")),
             heads: Mutex::new(HashMap::new()),
             fulls: Mutex::new(HashMap::new()),
             locks: Mutex::new(HashMap::new()),

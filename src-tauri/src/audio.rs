@@ -33,7 +33,12 @@ pub fn spawn(evt: UnboundedSender<Evt>) -> Sender<Cmd> {
     std::thread::Builder::new()
         .name("audio".into())
         .spawn(move || {
-            let mut device = match DeviceSinkBuilder::open_default_sink() {
+            // rodio asks for a fixed ~50 ms buffer (2048 frames); macOS Bluetooth outputs (AirPods: 15..=960)
+            // refuse it, so fall back to the device's own buffer size.
+            let sink = DeviceSinkBuilder::open_default_sink().or_else(|e| {
+                DeviceSinkBuilder::from_default_device()?.with_buffer_size(rodio::cpal::BufferSize::Default).open_stream().map_err(|_| e)
+            });
+            let mut device = match sink {
                 Ok(d) => d,
                 Err(e) => {
                     let _ = evt.send(Evt::Failed { token: 0, msg: format!("no audio device: {e}") });

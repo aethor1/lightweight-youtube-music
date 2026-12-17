@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- macOS icon grid: the same tile at 824px, centred with 100px clear all round, so the Dock shows it
+       the size and position of other apps' icons. Builds icon.icns only (see scripts/icons.sh). -->
+  <image href="app-icon.svg" x="100" y="100" width="824" height="824"/>
+</svg>
