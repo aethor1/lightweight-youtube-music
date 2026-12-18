@@ -175,9 +175,59 @@ pub async fn fetch(yt: &Yt, item: &Item, dur: f64) -> Lyrics {
     lrc.unwrap_or_default()
 }
 
+/// How long the song's last line stays up after it starts.
+const LAST_LINE: f64 = 8.0;
+
+/// The line sung at `p` s: its text, its start, and when the next line starts. None before the first
+/// line, in an instrumental gap (an empty line), or once the last line has been up `LAST_LINE` s.
+pub fn line_at(lines: &[Line], p: f64) -> Option<(&str, f64, f64)> {
+    let i = lines.iter().rposition(|l| l.t <= p)?;
+    let (l, next) = (&lines[i], lines.get(i + 1).map_or(lines[i].t + LAST_LINE, |n| n.t));
+    (!l.text.trim().is_empty() && p < next).then(|| (l.text.trim(), l.t, next))
+}
+
+/// The words of `text`: where each starts and ends in UTF-16 units (as AppKit counts), and the share of
+/// the line's letters before it, which is when in the line it's sung. Kana and kanji count as a word
+/// each, since those lines have no spaces.
+pub fn words(text: &str) -> Vec<(usize, usize, f64)> {
+    let cjk = |c: char| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{ff66}'..='\u{ff9f}');
+    let mut words: Vec<(usize, usize, f64)> = Vec::new();
+    let (mut letters, mut at, mut prev) = (0, 0, ' ');
+    for c in text.chars() {
+        let start = at;
+        at += c.len_utf16();
+        if !c.is_whitespace() {
+            if prev.is_whitespace() || cjk(c) || cjk(prev) {
+                words.push((start, at, letters as f64));
+            }
+            letters += 1;
+            words.last_mut().unwrap().1 = at;
+        }
+        prev = c;
+    }
+    words.iter().map(|&(a, b, before)| (a, b, before / letters.max(1) as f64)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lines_by_time() {
+        let l = parse_lrc("[00:10.00]one\n[00:14.00]\n[00:20.00]two\n");
+        assert_eq!(line_at(&l, 5.0), None, "before the first line");
+        assert_eq!(line_at(&l, 11.0), Some(("one", 10.0, 14.0)));
+        assert_eq!(line_at(&l, 15.0), None, "instrumental gap");
+        assert_eq!(line_at(&l, 27.0), Some(("two", 20.0, 28.0)));
+        assert_eq!(line_at(&l, 28.5), None, "last line taken down");
+    }
+    #[test]
+    fn words_and_when_they_are_sung() {
+        assert_eq!(words("I want it all"), vec![(0, 1, 0.0), (2, 6, 0.1), (7, 9, 0.5), (10, 13, 0.7)]);
+        // Kana one at a time; UTF-16 units, as AppKit counts.
+        let kana = words("きゅう くら");
+        assert_eq!(kana.iter().map(|w| (w.0, w.1)).collect::<Vec<_>>(), vec![(0, 1), (1, 2), (2, 3), (4, 5), (5, 6)]);
+        assert_eq!(words("  "), vec![]);
+    }
     #[test]
     fn lrc() {
         let l = parse_lrc("[00:12.50]Hello\n[01:02.00][00:05.00]World\n[ar:x]");

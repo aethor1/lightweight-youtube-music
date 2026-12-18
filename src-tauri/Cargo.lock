@@ -2675,6 +2675,8 @@ dependencies = [
  "chrono",
  "hex",
  "image",
+ "objc2",
+ "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
  "parking_lot 0.13.0",

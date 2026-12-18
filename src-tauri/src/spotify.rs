@@ -270,8 +270,6 @@ static LAUNCHED: AtomicBool = AtomicBool::new(false);
 static PLAYS: AtomicU64 = AtomicU64::new(0);
 /// Opening, starting a song and closing the app take turns, so a close can't land mid-open.
 static APP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-/// After a Spotify song, how long Musically waits before closing the app (skipping back reuses it).
-const GRACE: Duration = Duration::from_secs(3);
 /// How long an app opened ahead for an up-next song stays open if that song never starts.
 const IDLE: Duration = Duration::from_secs(60);
 
@@ -367,7 +365,8 @@ pub async fn open_ahead() {
     close_unless_wanted(plays).await;
 }
 
-/// The next song isn't in Spotify: pause it, and if Musically opened it, close it so it stops using memory.
+/// The next song isn't in Spotify: pause it, and if Musically opened it, close it at once so it stops
+/// using memory.
 pub async fn release() {
     let plays = PLAYS.load(Ordering::SeqCst);
     {
@@ -377,7 +376,6 @@ pub async fn release() {
         }
         command("pause").await;
     }
-    tokio::time::sleep(GRACE).await;
     close_unless_wanted(plays).await;
 }
 
@@ -415,7 +413,9 @@ pub async fn play(uri: &str, wanted: impl Fn() -> bool) -> Result<bool> {
             return Ok(true);
         }
         if i % 3 == 0 && !cur.starts_with("spotify:ad:") {
-            start((cur != uri).then_some(uri)).await; // our song but paused: resume it
+            // Retrying on our song, paused: resume it. The first try always starts it from the top, since
+            // a song replayed (repeat one) sits paused just before its end.
+            start(if i > 0 && cur == uri { None } else { Some(uri) }).await;
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
@@ -426,15 +426,17 @@ pub struct Now {
     pub id: String,
     pub pos: f64,
     pub playing: bool,
+    /// The track's exact length, when reported.
+    pub dur: Option<f64>,
 }
 
-/// Reports what the Spotify app plays once a second, as `id|ms|state` lines on stderr ("quit" once it
+/// Reports what the Spotify app plays once a second, as `id|ms|state|length ms` lines on stderr ("quit" once it
 /// has quit). One long-lived osascript: a process per poll would cost ~6% of a core.
 /// Checks `is running` first, since addressing Spotify would relaunch it. Killed when dropped.
 pub fn watch() -> Result<tokio::process::Child> {
     let script = r#"repeat
 if application "Spotify" is running then
-tell application "Spotify" to set s to (id of current track) & "|" & ((player position * 1000) as integer) & "|" & (player state as string)
+tell application "Spotify" to set s to (id of current track) & "|" & ((player position * 1000) as integer) & "|" & (player state as string) & "|" & (duration of current track)
 else
 set s to "quit"
 end if
@@ -446,9 +448,10 @@ end repeat"#;
 
 /// One `watch` line; None once Spotify has quit.
 pub fn parse(line: &str) -> Option<Now> {
-    let mut p = line.splitn(3, '|');
+    let mut p = line.splitn(4, '|');
     let (Some(id), Some(ms), Some(state)) = (p.next(), p.next(), p.next()) else { return None };
-    Some(Now { id: id.into(), pos: ms.parse::<f64>().unwrap_or(0.0) / 1000.0, playing: state == "playing" })
+    let dur = p.next().and_then(|d| d.parse::<f64>().ok()).filter(|d| *d > 0.0).map(|d| d / 1000.0);
+    Some(Now { id: id.into(), pos: ms.parse::<f64>().unwrap_or(0.0) / 1000.0, playing: state == "playing", dur })
 }
 
 /// `pause`, `play`, `set player position to 30`, ... Does nothing if Spotify isn't running.
@@ -588,8 +591,9 @@ mod tests {
 
     #[test]
     fn watch_lines() {
-        let n = parse("spotify:track:abc|61234|playing").unwrap();
-        assert_eq!((n.id.as_str(), n.pos, n.playing), ("spotify:track:abc", 61.234, true));
+        let n = parse("spotify:track:abc|61234|playing|217090").unwrap();
+        assert_eq!((n.id.as_str(), n.pos, n.playing, n.dur), ("spotify:track:abc", 61.234, true, Some(217.09)));
+        assert_eq!(parse("spotify:track:abc|0|paused").unwrap().dur, None);
         assert!(!parse("spotify:ad:x|0|paused").unwrap().playing);
         assert!(parse("quit").is_none());
     }

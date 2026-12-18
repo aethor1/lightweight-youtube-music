@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { Heart, ListMusic, MicVocal, PictureInPicture2 } from "@lucide/svelte";
+  import { Captions, Heart, ListMusic, MicVocal, PictureInPicture2 } from "@lucide/svelte";
   import { likes } from "$lib/likes.svelte";
   import { settings } from "$lib/settings.svelte";
   import { player } from "$lib/player.svelte";
   import { fly } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
-  import { ui } from "$lib/ui.svelte";
+  import { ui, mac } from "$lib/ui.svelte";
   import Art from "./Art.svelte";
   import Artists from "./Artists.svelte";
   import Controls from "./Controls.svelte";
@@ -22,6 +22,11 @@
     const x = (incoming ? 1 : -1) * player.dir * 20;
     return { duration: settings.s.reduceMotion ? 0 : 200, easing: cubicOut,
       css: (t: number, u: number) => `opacity: ${t}; transform: translateX(${u * x}px)` };
+  }
+
+  const overlay = $derived(settings.s.lyricsOverlay);
+  function flipOverlay() {
+    settings.set("lyricsOverlay", !overlay).catch((e) => ui.notify(String(e)));
   }
 
   function openNp(tab: "lyrics" | "queue" = "lyrics") {
@@ -63,6 +68,11 @@
     <button class="icon press" class:on={ui.nowPlaying && ui.npTab === "lyrics"} onclick={() => (ui.nowPlaying && ui.npTab === "lyrics" ? (ui.nowPlaying = false) : openNp("lyrics"))} title="Lyrics">
       <MicVocal size={18} />
     </button>
+    {#if mac}
+      <button class="icon press" class:on={overlay} onclick={flipOverlay} title={overlay ? "Hide lyrics over other apps" : "Show lyrics over other apps"} aria-pressed={overlay}>
+        <Captions size={18} />
+      </button>
+    {/if}
     <button class="icon press" class:on={ui.queue} onclick={() => (ui.queue = !ui.queue)} title="Queue">
       <ListMusic size={18} />
     </button>
