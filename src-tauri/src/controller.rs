@@ -340,6 +340,15 @@ impl Controller {
                     if !n.playing && n.pos < 1.0 && dur > 0.0 && last > dur - 3.0 {
                         break;
                     }
+                    // Stop it right as it ends, before Spotify moves on to a song of its own.
+                    let end = n.dur.unwrap_or(dur);
+                    if n.playing && end > 0.0 && end - n.pos <= 1.2 {
+                        tokio::time::sleep(std::time::Duration::from_secs_f64((end - n.pos - 0.1).max(0.0))).await;
+                        if self.st.lock().token != token {
+                            return;
+                        }
+                        break;
+                    }
                     // Spotify sometimes pauses a song a second or two after starting it: resume it once.
                     if !n.playing && !nudged && n.pos < 5.0 && self.st.lock().playing {
                         nudged = true;
