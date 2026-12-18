@@ -5,7 +5,7 @@
   import { player } from "$lib/player.svelte";
   import { fly } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
-  import { ui, mac } from "$lib/ui.svelte";
+  import { ui } from "$lib/ui.svelte";
   import { nav } from "$lib/nav.svelte";
   import Art from "./Art.svelte";
   import Artists from "./Artists.svelte";
@@ -75,11 +75,9 @@
     <button class="icon press" class:on={ui.nowPlaying && ui.npTab === "lyrics"} onclick={() => (ui.nowPlaying && ui.npTab === "lyrics" ? (ui.nowPlaying = false) : openNp("lyrics"))} title="Lyrics">
       <MicVocal size={18} />
     </button>
-    {#if mac}
-      <button class="icon press" class:on={overlay} onclick={flipOverlay} oncontextmenu={overlayOptions} title={`${overlay ? "Hide" : "Show"} lyrics over other apps (right-click to customize)`} aria-pressed={overlay}>
-        <Captions size={18} />
-      </button>
-    {/if}
+    <button class="icon press" class:on={overlay} onclick={flipOverlay} oncontextmenu={overlayOptions} title={`${overlay ? "Hide" : "Show"} lyrics over other apps (right-click to customize)`} aria-pressed={overlay}>
+      <Captions size={18} />
+    </button>
     <button class="icon press" class:on={ui.queue} onclick={() => (ui.queue = !ui.queue)} title="Queue">
       <ListMusic size={18} />
     </button>

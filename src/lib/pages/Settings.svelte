@@ -21,7 +21,7 @@
   onMount(() => {
     settings.load();
     refreshSize();
-    if (mac) api.lyricFonts().then((f) => (fonts = f)).catch(() => {});
+    api.lyricFonts().then((f) => (fonts = f)).catch(() => {});
     const un = listen<DownloadEvt>("download", ({ payload }) => {
       if (payload.state === "done" || payload.state === "removed") refreshSize();
     });
@@ -62,7 +62,7 @@
 
   const overlayToggle: Toggle = {
     key: "lyricsOverlay", label: "Show lyrics over other apps",
-    desc: "The song's current line, lit word by word as it's sung, over every app, full-screen ones too. Needs synced lyrics.",
+    desc: `The song's current line, lit word by word as it's sung, over every app${mac ? ", full-screen ones too" : ""}. Needs synced lyrics.`,
   };
   type Choice = { id: string; label: string; key: "lyricsStyle" | "lyricsEffect" | "lyricsPosition"; options: [string, string][] };
   const choices: Choice[] = [
@@ -206,62 +206,60 @@
     </section>
   {/each}
 
-  {#if mac}
-    <section id="lyrics-overlay">
-      <h2>Lyrics overlay</h2>
-      <div class="card">
-        {@render toggleRow(overlayToggle)}
-        <div class="preview" aria-hidden="true">
-          {#key previewKey}
-            <p class="line fx-{settings.s.lyricsEffect}" class:still={settings.s.reduceMotion}
-              style:--ink={settings.s.lyricsColor} style:--tint={tint(settings.s.lyricsColor)}
-              style:--size="{sizeDraft ?? settings.s.lyricsSize}px" style:--tilt={settings.s.lyricsPosition === "random" ? "-3deg" : "0deg"}
-              style:font-family={fam(settings.s.lyricsFont)}
-              style:font-weight={settings.s.lyricsStyle.includes("bold") ? 700 : 400}
-              style:font-style={settings.s.lyricsStyle.includes("italic") ? "italic" : "normal"}>
-              {#each SAMPLE as w, i (i)}<span class="w" class:lit={i < LIT} style:--d="{0.6 + i * 0.35}s">{w}</span>{" "}{/each}
-            </p>
-          {/key}
-        </div>
-        <div class="row">
-          <label class="label" for="ly-size">Size</label>
-          <div class="ctl">
-            <input id="ly-size" type="range" min="16" max="96" step="2" value={settings.s.lyricsSize}
-              oninput={(e) => (sizeDraft = +e.currentTarget.value)}
-              onchange={(e) => { sizeDraft = null; choose("lyricsSize", +e.currentTarget.value); }} />
-            <span class="val">{sizeDraft ?? settings.s.lyricsSize} pt</span>
-          </div>
-        </div>
-        <div class="row">
-          <span class="label" id="lbl-font">Font</span>
-          <div class="fontpick">
-            <button class="fontbtn" aria-haspopup="listbox" aria-expanded={fontsOpen} aria-labelledby="lbl-font"
-              style:font-family={fam(settings.s.lyricsFont)} onclick={() => (fontsOpen = !fontsOpen)}>{settings.s.lyricsFont || "System"}</button>
-            {#if fontsOpen}
-              <div class="fontlist" role="listbox" aria-labelledby="lbl-font">
-                {#each ["", ...fonts] as f (f)}
-                  <button role="option" aria-selected={f === settings.s.lyricsFont} title={f || "System"} style:font-family={fam(f)}
-                    use:reveal={f === settings.s.lyricsFont} onclick={() => pickFont(f)}>{f || "System"}</button>
-                {/each}
-              </div>
-            {/if}
-          </div>
-        </div>
-        <div class="row">
-          <label class="label" for="ly-color">Color</label>
-          <input id="ly-color" type="color" value={settings.s.lyricsColor} onchange={(e) => choose("lyricsColor", e.currentTarget.value)} />
-        </div>
-        {#each choices as c (c.id)}
-          <div class="row">
-            <label class="label" for={c.id}>{c.label}</label>
-            <select id={c.id} value={settings.s[c.key]} onchange={(e) => choose(c.key, e.currentTarget.value)}>
-              {#each c.options as [v, l] (v)}<option value={v}>{l}</option>{/each}
-            </select>
-          </div>
-        {/each}
+  <section id="lyrics-overlay">
+    <h2>Lyrics overlay</h2>
+    <div class="card">
+      {@render toggleRow(overlayToggle)}
+      <div class="preview" aria-hidden="true">
+        {#key previewKey}
+          <p class="line fx-{settings.s.lyricsEffect}" class:still={settings.s.reduceMotion}
+            style:--ink={settings.s.lyricsColor} style:--tint={tint(settings.s.lyricsColor)}
+            style:--size="{sizeDraft ?? settings.s.lyricsSize}px" style:--tilt={settings.s.lyricsPosition === "random" ? "-3deg" : "0deg"}
+            style:font-family={fam(settings.s.lyricsFont)}
+            style:font-weight={settings.s.lyricsStyle.includes("bold") ? 700 : 400}
+            style:font-style={settings.s.lyricsStyle.includes("italic") ? "italic" : "normal"}>
+            {#each SAMPLE as w, i (i)}<span class="w" class:lit={i < LIT} style:--d="{0.6 + i * 0.35}s">{w}</span>{" "}{/each}
+          </p>
+        {/key}
       </div>
-    </section>
-  {/if}
+      <div class="row">
+        <label class="label" for="ly-size">Size</label>
+        <div class="ctl">
+          <input id="ly-size" type="range" min="16" max="96" step="2" value={settings.s.lyricsSize}
+            oninput={(e) => (sizeDraft = +e.currentTarget.value)}
+            onchange={(e) => { sizeDraft = null; choose("lyricsSize", +e.currentTarget.value); }} />
+          <span class="val">{sizeDraft ?? settings.s.lyricsSize} pt</span>
+        </div>
+      </div>
+      <div class="row">
+        <span class="label" id="lbl-font">Font</span>
+        <div class="fontpick">
+          <button class="fontbtn" aria-haspopup="listbox" aria-expanded={fontsOpen} aria-labelledby="lbl-font"
+            style:font-family={fam(settings.s.lyricsFont)} onclick={() => (fontsOpen = !fontsOpen)}>{settings.s.lyricsFont || "System"}</button>
+          {#if fontsOpen}
+            <div class="fontlist" role="listbox" aria-labelledby="lbl-font">
+              {#each ["", ...fonts] as f (f)}
+                <button role="option" aria-selected={f === settings.s.lyricsFont} title={f || "System"} style:font-family={fam(f)}
+                  use:reveal={f === settings.s.lyricsFont} onclick={() => pickFont(f)}>{f || "System"}</button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      </div>
+      <div class="row">
+        <label class="label" for="ly-color">Color</label>
+        <input id="ly-color" type="color" value={settings.s.lyricsColor} onchange={(e) => choose("lyricsColor", e.currentTarget.value)} />
+      </div>
+      {#each choices as c (c.id)}
+        <div class="row">
+          <label class="label" for={c.id}>{c.label}</label>
+          <select id={c.id} value={settings.s[c.key]} onchange={(e) => choose(c.key, e.currentTarget.value)}>
+            {#each c.options as [v, l] (v)}<option value={v}>{l}</option>{/each}
+          </select>
+        </div>
+      {/each}
+    </div>
+  </section>
 
   <section>
     <h2>Data & widgets</h2>
