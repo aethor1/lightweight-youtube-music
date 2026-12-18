@@ -6,6 +6,7 @@
   import { fly } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { ui, mac } from "$lib/ui.svelte";
+  import { nav } from "$lib/nav.svelte";
   import Art from "./Art.svelte";
   import Artists from "./Artists.svelte";
   import Controls from "./Controls.svelte";
@@ -27,6 +28,12 @@
   const overlay = $derived(settings.s.lyricsOverlay);
   function flipOverlay() {
     settings.set("lyricsOverlay", !overlay).catch((e) => ui.notify(String(e)));
+  }
+  function overlayOptions(e: MouseEvent) {
+    e.preventDefault();
+    ui.nowPlaying = false;
+    ui.jumpTo = "lyrics-overlay";
+    nav.go({ name: "settings" });
   }
 
   function openNp(tab: "lyrics" | "queue" = "lyrics") {
@@ -69,7 +76,7 @@
       <MicVocal size={18} />
     </button>
     {#if mac}
-      <button class="icon press" class:on={overlay} onclick={flipOverlay} title={overlay ? "Hide lyrics over other apps" : "Show lyrics over other apps"} aria-pressed={overlay}>
+      <button class="icon press" class:on={overlay} onclick={flipOverlay} oncontextmenu={overlayOptions} title={`${overlay ? "Hide" : "Show"} lyrics over other apps (right-click to customize)`} aria-pressed={overlay}>
         <Captions size={18} />
       </button>
     {/if}

@@ -71,6 +71,43 @@
     { id: "ly-place", label: "Position", key: "lyricsPosition", options: [["random", "Random, near the corners"], ["top-left", "Top left"], ["top-right", "Top right"], ["bottom-left", "Bottom left"], ["bottom-right", "Bottom right"], ["bottom", "Bottom center"]] },
   ];
 
+  // Preview of the overlay: a sample line, its first words lit, replayed when a setting changes.
+  const SAMPLE = "Sometimes, you wait a little while".split(" ");
+  const LIT = 4;
+  const fam = (f: string) => (f ? `"${f}", system-ui` : "system-ui");
+  /** The glow effect's sung colour: the chosen one, mostly white. */
+  function tint(hex: string) {
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) return "#fff";
+    const n = parseInt(hex.slice(1), 16);
+    const m = (c: number) => Math.round(c + (255 - c) * 0.85);
+    return `rgb(${m(n >> 16)}, ${m((n >> 8) & 255)}, ${m(n & 255)})`;
+  }
+  const previewKey = $derived(
+    [settings.s.lyricsFont, settings.s.lyricsColor, settings.s.lyricsStyle, settings.s.lyricsEffect, settings.s.lyricsPosition].join("|"),
+  );
+
+  let fontsOpen = $state(false);
+  function pickFont(f: string) {
+    fontsOpen = false;
+    choose("lyricsFont", f);
+  }
+  /** Centres the chosen font in the list as it opens (the list only, not the page). */
+  function reveal(node: HTMLElement, chosen: boolean) {
+    const list = node.parentElement;
+    if (chosen && list) list.scrollTop = node.offsetTop - (list.clientHeight - node.offsetHeight) / 2;
+  }
+
+  // Right-clicking the overlay button lands here: scroll to its section once the page has settled.
+  $effect(() => {
+    const id = ui.jumpTo;
+    if (!id) return;
+    const t = setTimeout(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: settings.s.reduceMotion ? "auto" : "smooth", block: "start" });
+      ui.jumpTo = null;
+    }, 150);
+    return () => clearTimeout(t);
+  });
+
   async function choose<K extends keyof Settings>(k: K, v: Settings[K]) {
     try {
       await settings.set(k, v);
@@ -151,6 +188,10 @@
   </div>
 {/snippet}
 
+<svelte:window
+  onclick={(e) => fontsOpen && !(e.target as Element).closest(".fontpick") && (fontsOpen = false)}
+  onkeydown={(e) => fontsOpen && e.key === "Escape" && (fontsOpen = false)} />
+
 <div class="settings">
   <h1>Settings</h1>
 
@@ -166,40 +207,58 @@
   {/each}
 
   {#if mac}
-    <section>
+    <section id="lyrics-overlay">
       <h2>Lyrics overlay</h2>
       <div class="card">
         {@render toggleRow(overlayToggle)}
-        {#if settings.s.lyricsOverlay}
-          <div class="row">
-            <label class="label" for="ly-size">Size</label>
-            <div class="ctl">
-              <input id="ly-size" type="range" min="16" max="96" step="2" value={settings.s.lyricsSize}
-                oninput={(e) => (sizeDraft = +e.currentTarget.value)}
-                onchange={(e) => { sizeDraft = null; choose("lyricsSize", +e.currentTarget.value); }} />
-              <span class="val">{sizeDraft ?? settings.s.lyricsSize} pt</span>
-            </div>
+        <div class="preview" aria-hidden="true">
+          {#key previewKey}
+            <p class="line fx-{settings.s.lyricsEffect}" class:still={settings.s.reduceMotion}
+              style:--ink={settings.s.lyricsColor} style:--tint={tint(settings.s.lyricsColor)}
+              style:--size="{sizeDraft ?? settings.s.lyricsSize}px" style:--tilt={settings.s.lyricsPosition === "random" ? "-3deg" : "0deg"}
+              style:font-family={fam(settings.s.lyricsFont)}
+              style:font-weight={settings.s.lyricsStyle.includes("bold") ? 700 : 400}
+              style:font-style={settings.s.lyricsStyle.includes("italic") ? "italic" : "normal"}>
+              {#each SAMPLE as w, i (i)}<span class="w" class:lit={i < LIT} style:--d="{0.6 + i * 0.35}s">{w}</span>{" "}{/each}
+            </p>
+          {/key}
+        </div>
+        <div class="row">
+          <label class="label" for="ly-size">Size</label>
+          <div class="ctl">
+            <input id="ly-size" type="range" min="16" max="96" step="2" value={settings.s.lyricsSize}
+              oninput={(e) => (sizeDraft = +e.currentTarget.value)}
+              onchange={(e) => { sizeDraft = null; choose("lyricsSize", +e.currentTarget.value); }} />
+            <span class="val">{sizeDraft ?? settings.s.lyricsSize} pt</span>
           </div>
+        </div>
+        <div class="row">
+          <span class="label" id="lbl-font">Font</span>
+          <div class="fontpick">
+            <button class="fontbtn" aria-haspopup="listbox" aria-expanded={fontsOpen} aria-labelledby="lbl-font"
+              style:font-family={fam(settings.s.lyricsFont)} onclick={() => (fontsOpen = !fontsOpen)}>{settings.s.lyricsFont || "System"}</button>
+            {#if fontsOpen}
+              <div class="fontlist" role="listbox" aria-labelledby="lbl-font">
+                {#each ["", ...fonts] as f (f)}
+                  <button role="option" aria-selected={f === settings.s.lyricsFont} title={f || "System"} style:font-family={fam(f)}
+                    use:reveal={f === settings.s.lyricsFont} onclick={() => pickFont(f)}>{f || "System"}</button>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        </div>
+        <div class="row">
+          <label class="label" for="ly-color">Color</label>
+          <input id="ly-color" type="color" value={settings.s.lyricsColor} onchange={(e) => choose("lyricsColor", e.currentTarget.value)} />
+        </div>
+        {#each choices as c (c.id)}
           <div class="row">
-            <label class="label" for="ly-font">Font</label>
-            <select id="ly-font" value={settings.s.lyricsFont} onchange={(e) => choose("lyricsFont", e.currentTarget.value)}>
-              <option value="">System</option>
-              {#each fonts as f (f)}<option value={f}>{f}</option>{/each}
+            <label class="label" for={c.id}>{c.label}</label>
+            <select id={c.id} value={settings.s[c.key]} onchange={(e) => choose(c.key, e.currentTarget.value)}>
+              {#each c.options as [v, l] (v)}<option value={v}>{l}</option>{/each}
             </select>
           </div>
-          <div class="row">
-            <label class="label" for="ly-color">Color</label>
-            <input id="ly-color" type="color" value={settings.s.lyricsColor} onchange={(e) => choose("lyricsColor", e.currentTarget.value)} />
-          </div>
-          {#each choices as c (c.id)}
-            <div class="row">
-              <label class="label" for={c.id}>{c.label}</label>
-              <select id={c.id} value={settings.s[c.key]} onchange={(e) => choose(c.key, e.currentTarget.value)}>
-                {#each c.options as [v, l] (v)}<option value={v}>{l}</option>{/each}
-              </select>
-            </div>
-          {/each}
-        {/if}
+        {/each}
       </div>
     </section>
   {/if}
@@ -384,6 +443,120 @@
     font-size: 13px;
     color: var(--text-2);
     text-align: right;
+  }
+  .preview {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 150px;
+    margin: 0 18px 14px;
+    padding: 28px 20px;
+    border-radius: 10px;
+    background: radial-gradient(ellipse at 50% 20%, #2c3340, #12151a);
+    overflow: hidden;
+  }
+  .line {
+    --o: calc(var(--size) * 0.06);
+    margin: 0;
+    max-width: 100%;
+    text-align: center;
+    font-size: var(--size);
+    line-height: 1.25;
+    color: var(--ink);
+    transform: rotate(var(--tilt));
+    animation: rise 0.6s ease-out backwards;
+  }
+  .w.lit {
+    animation: light-dim 0.3s ease-out backwards;
+    animation-delay: var(--d);
+  }
+  .line:not(.fx-glow) .w:not(.lit) {
+    opacity: 0.45;
+  }
+  .fx-glow {
+    text-shadow: 0 0 1px var(--ink), 0 0 2px var(--ink), 0 0 calc(var(--size) * 0.25) var(--ink);
+  }
+  .fx-glow .w.lit {
+    color: var(--tint);
+    animation-name: light-glow;
+  }
+  .fx-shadow {
+    text-shadow: calc(var(--size) / 14) calc(var(--size) / 14) 0 rgba(0, 0, 0, 0.85);
+  }
+  .fx-outline {
+    text-shadow:
+      var(--o) 0 0 #000, calc(-1 * var(--o)) 0 0 #000, 0 var(--o) 0 #000, 0 calc(-1 * var(--o)) 0 #000,
+      var(--o) var(--o) 0 #000, calc(-1 * var(--o)) var(--o) 0 #000, var(--o) calc(-1 * var(--o)) 0 #000, calc(-1 * var(--o)) calc(-1 * var(--o)) 0 #000;
+  }
+  .fx-box {
+    padding: 0.2em 0.45em;
+    background: rgba(0, 0, 0, 0.55);
+  }
+  .still,
+  .still .w {
+    animation: none;
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(calc(var(--size) * 0.5)) rotate(var(--tilt));
+    }
+  }
+  @keyframes light-glow {
+    from {
+      color: var(--ink);
+    }
+  }
+  @keyframes light-dim {
+    from {
+      opacity: 0.45;
+    }
+  }
+  .fontpick {
+    position: relative;
+  }
+  .fontbtn {
+    max-width: 240px;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--surface-hover);
+    font-size: 17px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fontlist {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 20;
+    width: 300px;
+    max-height: 340px;
+    overflow-y: auto;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--bg-raised);
+    box-shadow: 0 12px 32px #0006;
+  }
+  .fontlist button {
+    display: block;
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: 7px;
+    text-align: left;
+    font-size: 18px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fontlist button:hover {
+    background: var(--surface-hover);
+  }
+  .fontlist button[aria-selected="true"] {
+    color: var(--accent);
   }
   select {
     max-width: 240px;
