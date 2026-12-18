@@ -329,6 +329,7 @@ impl Controller {
         };
         let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(watch.stderr.take().unwrap()));
         let mut last = 0.0;
+        let mut nudged = false;
         while let Ok(Some(line)) = lines.next_line().await {
             if self.st.lock().token != token {
                 return; // dropping `watch` ends it
@@ -338,6 +339,11 @@ impl Controller {
                     // A lone track that finishes stops back at 0:00 (Spotify autoplay off).
                     if !n.playing && n.pos < 1.0 && dur > 0.0 && last > dur - 3.0 {
                         break;
+                    }
+                    // Spotify sometimes pauses a song a second or two after starting it: resume it once.
+                    if !n.playing && !nudged && n.pos < 5.0 && self.st.lock().playing {
+                        nudged = true;
+                        spotify::command("play").await;
                     }
                     last = n.pos;
                     self.on_audio(audio::Evt::Pos { pos: n.pos, dur, playing: n.playing });
