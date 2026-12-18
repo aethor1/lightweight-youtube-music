@@ -21,6 +21,8 @@ class Ui {
   removedEntry = $state<string | null>(null);
   /** Bumped after renaming or deleting a playlist: Library and Home re-read your playlists. */
   libraryRev = $state(0);
+  /** A Settings section to scroll to once Settings shows (right-clicking the lyrics overlay button). */
+  jumpTo = $state<string | null>(null);
 
   private tid = 0;
   notify(text: string) {
