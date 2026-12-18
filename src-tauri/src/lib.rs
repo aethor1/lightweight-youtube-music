@@ -122,6 +122,11 @@ fn sign_in(app: &AppHandle, label: &str, url: &str, host: &'static str, done: im
         .title("Sign in")
         .inner_size(480.0, 700.0)
         .center();
+    #[cfg(windows)]
+    let builder = match app.config().app.windows.first().and_then(|w| w.additional_browser_args.clone()) {
+        Some(args) => builder.additional_browser_args(&args),
+        None => builder,
+    };
     // WKWebView's default UA has no Safari token, so music.youtube.com answers "Your browser is deprecated".
     #[cfg(target_os = "macos")]
     let builder = builder.user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15");
