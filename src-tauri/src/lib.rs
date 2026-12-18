@@ -4,6 +4,8 @@ mod controller;
 mod downloads;
 mod lyrics;
 mod now;
+#[cfg(target_os = "macos")]
+mod overlay;
 mod media;
 mod models;
 mod palette;
@@ -388,6 +390,100 @@ async fn lyrics_for(st: &AppState, item: &Item) -> lyrics::Lyrics {
     l
 }
 
+/// Installed font families, for the lyrics overlay's font picker (macOS; none elsewhere).
+#[tauri::command]
+async fn lyric_fonts(app: AppHandle) -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(mtm) = objc2::MainThreadMarker::new() {
+                let _ = tx.send(overlay::families(mtm));
+            }
+        });
+        rx.await.unwrap_or_default()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Vec::new()
+    }
+}
+
+/// While a song plays, draws its current lyric line over every app, lit word by word (macOS). Checks
+/// 20 times a second while playing and redraws only when the line, a word or a setting changes.
+#[cfg(target_os = "macos")]
+fn spawn_lyrics_overlay(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        // Lyrics lead the audio slightly, as in the lyrics view: it feels more in time to the eye.
+        const LEAD: f64 = 0.2;
+        const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-right", "bottom-left"];
+        let (mut shown, mut song, mut lines) = (None::<overlay::Look>, String::new(), Vec::new());
+        let (mut line_start, mut corner, mut tick) = (f64::NAN, 0, 1000);
+        // Random spot per line: a corner, where in its zone, and a tilt.
+        let (mut seed, mut jitter, mut tilt) = (chrono::Utc::now().timestamp_nanos_opt().unwrap_or(1) as u64 | 1, (0.0, 0.0), 0.0);
+        let mut rand = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(tick)).await;
+            let st = app.state::<AppState>();
+            let s = st.settings.lock().clone();
+            let mut want = None;
+            let now = st.ctl.now().filter(|_| s.lyrics_overlay);
+            // 20 times a second while it can show something, once a second otherwise.
+            tick = if now.as_ref().is_some_and(|n| n.3) { 50 } else { 1000 };
+            if let Some((item, pos, _, playing, at)) = now {
+                if item.id != song {
+                    if shown.take().is_some() {
+                        let _ = app.run_on_main_thread(|| overlay::show(None));
+                    }
+                    song = item.id.clone();
+                    lines = lyrics_for(&st, &item).await.synced.unwrap_or_default();
+                }
+                let p = pos + LEAD + if playing { (chrono::Utc::now().timestamp_millis() - at) as f64 / 1000.0 } else { 0.0 };
+                if let Some((text, t, next)) = lyrics::line_at(&lines, p).filter(|_| playing) {
+                    if t != line_start {
+                        line_start = t;
+                        // A different corner from the last line's.
+                        corner = (corner + 1 + (rand() * 3.0) as usize) % 4;
+                        jitter = (rand(), rand());
+                        tilt = (2.0 + rand() * 3.0) * if rand() < 0.5 { -1.0 } else { 1.0 };
+                    }
+                    // Words light up over most of the line's time, at most 6 s: a long gap after it is instrumental.
+                    let span = ((next - t) * 0.8).min(6.0);
+                    // Each word fades up over 0.3 s from when it's sung, in tenths so it redraws a few times.
+                    let light = lyrics::words(text)
+                        .into_iter()
+                        .map(|(a, b, share)| (a, b, (((p - t - share * span) / 0.3).clamp(0.0, 1.0) * 10.0).round() / 10.0))
+                        .filter(|w| w.2 > 0.0)
+                        .collect();
+                    want = Some(overlay::Look {
+                        text: text.to_string(),
+                        light,
+                        font: s.lyrics_font,
+                        size: s.lyrics_size,
+                        color: s.lyrics_color,
+                        style: s.lyrics_style,
+                        effect: s.lyrics_effect,
+                        jitter: if s.lyrics_position == "random" { jitter } else { (0.0, 0.0) },
+                        tilt: if s.lyrics_position == "random" { tilt } else { 0.0 },
+                        place: if s.lyrics_position == "random" { CORNERS[corner].into() } else { s.lyrics_position },
+                    });
+                }
+            }
+            if want != shown {
+                let w = want.clone();
+                let _ = app.run_on_main_thread(move || overlay::show(w.as_ref()));
+                shown = want;
+            }
+        }
+    });
+}
+
 #[tauri::command]
 async fn get_palette(st: State<'_, AppState>, url: String) -> R<Vec<[u8; 3]>> {
     let small = url.rfind("=w").filter(|_| url.contains("googleusercontent")).map(|i| format!("{}=w120-h120-l90-rj", &url[..i])).unwrap_or(url);
@@ -578,6 +674,8 @@ pub fn run() {
 
             app.manage(AppState { yt, ctl, dl, settings: Mutex::new(settings), lyrics: Mutex::new(HashMap::new()), data_dir });
             now::spawn(handle.clone());
+            #[cfg(target_os = "macos")]
+            spawn_lyrics_overlay(handle.clone());
             if !minimized {
                 show_main(&handle);
             }
@@ -598,7 +696,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            login, spotify_login, set_cookie, logout, account, home, search, browse, more, get_lyrics, get_palette, player_state, play,
+            login, spotify_login, set_cookie, logout, account, home, search, browse, more, get_lyrics, lyric_fonts, get_palette, player_state, play,
             play_playlist, toggle, next, prev, seek, volume, jump, remove, move_item, enqueue, set_repeat, shuffle,
             discover, radio, my_playlists, create_playlist, add_to_playlist, rate, rating, remove_from_playlist,
             rename_playlist, delete_playlist, trim_memory,

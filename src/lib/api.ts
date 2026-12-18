@@ -22,6 +22,13 @@ export interface Settings {
   nowEndpoint: boolean;
   spotifyLibrary: boolean;
   minimalist: boolean;
+  lyricsOverlay: boolean;
+  lyricsSize: number;
+  lyricsFont: string;
+  lyricsColor: string;
+  lyricsStyle: string;
+  lyricsEffect: string;
+  lyricsPosition: string;
 }
 
 export interface DownloadEvt {
@@ -138,6 +145,7 @@ export const api = {
   browse: (id: string) => invoke<Page>("browse", { id }),
   more: (token: string) => invoke<Page>("more", { token }),
   lyrics: (item: Item) => invoke<Lyrics>("get_lyrics", { item }),
+  lyricFonts: () => invoke<string[]>("lyric_fonts"),
   palette: (url: string) => invoke<[number, number, number][]>("get_palette", { url }),
   account: () => invoke<Account | null>("account"),
   login: () => invoke<void>("login"),

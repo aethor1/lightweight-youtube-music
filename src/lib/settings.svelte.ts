@@ -15,6 +15,13 @@ class SettingsStore {
     nowEndpoint: true,
     spotifyLibrary: false,
     minimalist: false,
+    lyricsOverlay: false,
+    lyricsSize: 32,
+    lyricsFont: "Bradley Hand",
+    lyricsColor: "#3d4bff",
+    lyricsStyle: "bold",
+    lyricsEffect: "glow",
+    lyricsPosition: "random",
   });
 
   async load() {

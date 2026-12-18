@@ -40,8 +40,11 @@ tauri-plugin-single-instance = "2"
 # Already in the tree through wry; used directly to drop WebKit's memory cache (lib.rs trim_memory).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-web-kit = { version = "0.3.2", features = ["WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWebsiteDataRecord"] }
-objc2-foundation = { version = "0.3.2", features = ["NSDate", "NSSet", "NSString"] }
+objc2-foundation = { version = "0.3.2", features = ["NSDate", "NSSet", "NSString", "NSArray", "NSAttributedString", "NSGeometry", "NSRange", "NSValue"] }
 block2 = "0.6.2"
+# The lyrics overlay's panel (overlay.rs); both already in the tree through tao.
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAnimation", "NSAnimationContext", "NSPanel", "NSWindow", "NSResponder", "NSView", "NSTextField", "NSControl", "NSText", "NSColor", "NSFont", "NSFontManager", "NSScreen", "NSGraphics", "NSAttributedString", "NSShadow", "NSParagraphStyle", "NSStringDrawing", "objc2-core-foundation"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

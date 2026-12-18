@@ -494,6 +494,7 @@ impl Controller {
                         return;
                     }
                     st.loading = false;
+                    st.pos_at = chrono::Utc::now().timestamp_millis(); // the lyrics overlay counts from here
                     if dur > 0.0 {
                         st.dur = dur;
                         // Home/Discover items arrive without a length; fill in the real one.

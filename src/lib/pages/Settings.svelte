@@ -14,16 +14,22 @@
   let clearing = $state(false);
   let saving = $state(false);
 
+  let fonts = $state<string[]>([]);
+  // While dragging the size slider; saved on release.
+  let sizeDraft = $state<number | null>(null);
+
   onMount(() => {
     settings.load();
     refreshSize();
+    if (mac) api.lyricFonts().then((f) => (fonts = f)).catch(() => {});
     const un = listen<DownloadEvt>("download", ({ payload }) => {
       if (payload.state === "done" || payload.state === "removed") refreshSize();
     });
     return () => { un.then((f) => f()); };
   });
 
-  type Toggle = { key: keyof Settings; label: string; desc: string };
+  type BoolKey = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings];
+  type Toggle = { key: BoolKey; label: string; desc: string };
   const sections: { title: string; toggles: Toggle[] }[] = [
     // The Spotify reader ships in the macOS build only.
     ...(mac ? [{ title: "Library", toggles: [
@@ -53,6 +59,26 @@
     key: "nowEndpoint", label: "Share now playing with desktop widgets",
     desc: "Let the dockbar widget read playback and lyrics at http://127.0.0.1:47831/now.",
   };
+
+  const overlayToggle: Toggle = {
+    key: "lyricsOverlay", label: "Show lyrics over other apps",
+    desc: "The song's current line, lit word by word as it's sung, over every app, full-screen ones too. Needs synced lyrics.",
+  };
+  type Choice = { id: string; label: string; key: "lyricsStyle" | "lyricsEffect" | "lyricsPosition"; options: [string, string][] };
+  const choices: Choice[] = [
+    { id: "ly-style", label: "Style", key: "lyricsStyle", options: [["regular", "Regular"], ["bold", "Bold"], ["italic", "Italic"], ["bold-italic", "Bold italic"]] },
+    { id: "ly-effect", label: "Effect", key: "lyricsEffect", options: [["glow", "Glow"], ["shadow", "Shadow"], ["outline", "Outline"], ["box", "Dark box"], ["none", "None"]] },
+    { id: "ly-place", label: "Position", key: "lyricsPosition", options: [["random", "Random, near the corners"], ["top-left", "Top left"], ["top-right", "Top right"], ["bottom-left", "Bottom left"], ["bottom-right", "Bottom right"], ["bottom", "Bottom center"]] },
+  ];
+
+  async function choose<K extends keyof Settings>(k: K, v: Settings[K]) {
+    try {
+      await settings.set(k, v);
+    } catch (e) {
+      ui.notify(String(e));
+      await settings.load();
+    }
+  }
 
   async function refreshSize() {
     try {
@@ -100,7 +126,7 @@
     }
   }
 
-  async function flip(k: keyof Settings) {
+  async function flip(k: BoolKey) {
     saving = true;
     try {
       await settings.set(k, !settings.s[k]);
@@ -138,6 +164,45 @@
       </div>
     </section>
   {/each}
+
+  {#if mac}
+    <section>
+      <h2>Lyrics overlay</h2>
+      <div class="card">
+        {@render toggleRow(overlayToggle)}
+        {#if settings.s.lyricsOverlay}
+          <div class="row">
+            <label class="label" for="ly-size">Size</label>
+            <div class="ctl">
+              <input id="ly-size" type="range" min="16" max="96" step="2" value={settings.s.lyricsSize}
+                oninput={(e) => (sizeDraft = +e.currentTarget.value)}
+                onchange={(e) => { sizeDraft = null; choose("lyricsSize", +e.currentTarget.value); }} />
+              <span class="val">{sizeDraft ?? settings.s.lyricsSize} pt</span>
+            </div>
+          </div>
+          <div class="row">
+            <label class="label" for="ly-font">Font</label>
+            <select id="ly-font" value={settings.s.lyricsFont} onchange={(e) => choose("lyricsFont", e.currentTarget.value)}>
+              <option value="">System</option>
+              {#each fonts as f (f)}<option value={f}>{f}</option>{/each}
+            </select>
+          </div>
+          <div class="row">
+            <label class="label" for="ly-color">Color</label>
+            <input id="ly-color" type="color" value={settings.s.lyricsColor} onchange={(e) => choose("lyricsColor", e.currentTarget.value)} />
+          </div>
+          {#each choices as c (c.id)}
+            <div class="row">
+              <label class="label" for={c.id}>{c.label}</label>
+              <select id={c.id} value={settings.s[c.key]} onchange={(e) => choose(c.key, e.currentTarget.value)}>
+                {#each c.options as [v, l] (v)}<option value={v}>{l}</option>{/each}
+              </select>
+            </div>
+          {/each}
+        {/if}
+      </div>
+    </section>
+  {/if}
 
   <section>
     <h2>Data & widgets</h2>
@@ -304,6 +369,40 @@
   }
   .switch[aria-checked="true"]:active .knob {
     transform: translateX(16px);
+  }
+  .ctl {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .ctl input {
+    width: 180px;
+    accent-color: var(--accent);
+  }
+  .val {
+    min-width: 44px;
+    font-size: 13px;
+    color: var(--text-2);
+    text-align: right;
+  }
+  select {
+    max-width: 240px;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--surface-hover);
+    color: inherit;
+    font: inherit;
+    font-size: 13.5px;
+  }
+  input[type="color"] {
+    width: 44px;
+    height: 30px;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
   }
   .btn {
     flex-shrink: 0;
