@@ -107,7 +107,7 @@ pub struct Settings {
     pub spotify_library: bool,
     /// Home shows only your playlists; Home's recommendations move to Discover.
     pub minimalist: bool,
-    /// macOS: the current lyric line over every app, lit word by word as it's sung.
+    /// The current lyric line over every app, lit word by word as it's sung.
     pub lyrics_overlay: bool,
     pub lyrics_size: f64,
     /// Font family; empty for the system font.
@@ -140,7 +140,7 @@ impl Default for Settings {
             minimalist: false,
             lyrics_overlay: false,
             lyrics_size: 32.0,
-            lyrics_font: "Bradley Hand".into(),
+            lyrics_font: if cfg!(windows) { "Bradley Hand ITC" } else { "Bradley Hand" }.into(),
             lyrics_color: "#3d4bff".into(),
             lyrics_style: "bold".into(),
             lyrics_effect: "glow".into(),

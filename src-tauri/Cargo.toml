@@ -46,6 +46,9 @@ block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAnimation", "NSAnimationContext", "NSPanel", "NSWindow", "NSResponder", "NSView", "NSTextField", "NSControl", "NSText", "NSColor", "NSFont", "NSFontManager", "NSScreen", "NSGraphics", "NSAttributedString", "NSShadow", "NSParagraphStyle", "NSStringDrawing", "objc2-core-foundation"] }
 
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+windows-numerics = "0.3"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

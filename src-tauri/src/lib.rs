@@ -4,7 +4,8 @@ mod controller;
 mod downloads;
 mod lyrics;
 mod now;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
+#[cfg_attr(windows, path = "overlay_win.rs")]
 mod overlay;
 mod media;
 mod models;
@@ -395,7 +396,7 @@ async fn lyrics_for(st: &AppState, item: &Item) -> lyrics::Lyrics {
     l
 }
 
-/// Installed font families, for the lyrics overlay's font picker (macOS; none elsewhere).
+/// Installed font families, for the lyrics overlay's font picker (macOS and Windows; none elsewhere).
 #[tauri::command]
 async fn lyric_fonts(app: AppHandle) -> Vec<String> {
     #[cfg(target_os = "macos")]
@@ -408,16 +409,21 @@ async fn lyric_fonts(app: AppHandle) -> Vec<String> {
         });
         rx.await.unwrap_or_default()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        let _ = app;
+        overlay::families()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = app;
         Vec::new()
     }
 }
 
-/// While a song plays, draws its current lyric line over every app, lit word by word (macOS). Checks
+/// While a song plays, draws its current lyric line over every app, lit word by word (macOS and Windows). Checks
 /// 20 times a second while playing and redraws only when the line, a word or a setting changes.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn spawn_lyrics_overlay(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         // Lyrics lead the audio slightly, as in the lyrics view: it feels more in time to the eye.
@@ -679,7 +685,7 @@ pub fn run() {
 
             app.manage(AppState { yt, ctl, dl, settings: Mutex::new(settings), lyrics: Mutex::new(HashMap::new()), data_dir });
             now::spawn(handle.clone());
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             spawn_lyrics_overlay(handle.clone());
             if !minimized {
                 show_main(&handle);
