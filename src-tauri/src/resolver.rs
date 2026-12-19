@@ -1,10 +1,11 @@
-//! Resolves a videoId to googlevideo URLs for itag 140 (AAC/m4a). Nothing touches disk.
+//! Resolves a videoId to googlevideo URLs for itag 140 (AAC/m4a). No audio touches disk.
 //!
 //! Every direct-URL InnerTube client now needs a GVS PO token for the full file; without one,
 //! googlevideo serves only the first ~1 MiB of an ANDROID_VR URL and 403s past it. So we keep
 //! two URLs for the same file:
 //!  - head: InnerTube `player` as ANDROID_VR (~0.2s). Good for bytes [0, HEAD_LIMIT), ~65s of audio.
-//!  - full: `yt-dlp -g` (TV client + deno for JS challenges, ~5s). Good for the whole file.
+//!  - full: `yt-dlp -g` (TV client + deno for JS challenges, ~5s). Good for the whole file. When YouTube
+//!    asks this connection to "confirm you're not a bot", yt-dlp runs with the signed-in session instead.
 
 use crate::yt::Yt;
 use anyhow::{anyhow, bail, Result};
@@ -12,8 +13,11 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    path::PathBuf,
-    sync::Arc,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use std::env::consts::EXE_SUFFIX as EXE;
@@ -94,6 +98,39 @@ pub struct Resolver {
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// yt-dlp + deno is heavy; never run more than two at once.
     full_sem: tokio::sync::Semaphore,
+    /// Where yt-dlp's cookie file goes for the moment it runs signed in.
+    data_dir: PathBuf,
+    /// YouTube has asked signed-out yt-dlp to sign in: go straight to the session from now on.
+    needs_session: AtomicBool,
+}
+
+/// A Cookie header as a Netscape cookies.txt, the format yt-dlp reads.
+fn netscape(cookie: &str) -> String {
+    let mut out = String::from("# Netscape HTTP Cookie File\n");
+    for (k, v) in cookie.split(';').filter_map(|p| p.trim().split_once('=')) {
+        out += &format!(".youtube.com\tTRUE\t/\tTRUE\t2147483647\t{k}\t{v}\n");
+    }
+    out
+}
+
+/// The signed-in session's cookies in a file only this user can read, deleted when dropped.
+struct CookieFile(PathBuf);
+
+impl CookieFile {
+    fn write(path: PathBuf, cookie: &str) -> Result<Self> {
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        std::io::Write::write_all(&mut o.open(&path)?, netscape(cookie).as_bytes())?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for CookieFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 impl Resolver {
@@ -115,6 +152,8 @@ impl Resolver {
             fulls: Mutex::new(HashMap::new()),
             locks: Mutex::new(HashMap::new()),
             full_sem: tokio::sync::Semaphore::new(2),
+            data_dir,
+            needs_session: AtomicBool::new(false),
         }
     }
 
@@ -222,7 +261,35 @@ impl Resolver {
 
     async fn ytdlp_url(&self, id: &str) -> Result<Src> {
         let _p = self.full_sem.acquire().await?;
+        let signed_in = || async {
+            let cookie = self.yt.cookie().ok_or_else(|| anyhow!("YouTube wants you signed in to play this. Sign in from the account menu."))?;
+            let file = CookieFile::write(self.data_dir.join(format!("yt-dlp-cookies-{id}.txt")), &cookie)?;
+            self.ytdlp_g(id, Some(&file.0)).await
+        };
+        let url = if self.needs_session.load(Ordering::Relaxed) {
+            signed_in().await?
+        } else {
+            match self.ytdlp_g(id, None).await {
+                Err(e) if e.to_string().contains("not a bot") && self.yt.logged_in() => {
+                    self.needs_session.store(true, Ordering::Relaxed);
+                    signed_in().await?
+                }
+                r => r?,
+            }
+        };
+        let clen = match param(&url, "clen").and_then(|c| c.parse().ok()) {
+            Some(c) => c,
+            None => self.probe_len(&url).await?,
+        };
+        Src::from_url(url, Some(clen)).ok_or_else(|| anyhow!("no content length"))
+    }
+
+    /// `yt-dlp -g` for the m4a stream, signed in with `cookies` if given.
+    async fn ytdlp_g(&self, id: &str, cookies: Option<&Path>) -> Result<String> {
         let mut c = self.ytdlp_cmd();
+        if let Some(f) = cookies {
+            c.arg("--cookies").arg(f);
+        }
         c.args(["-g", "-f", "140/bestaudio[ext=m4a]", "--no-playlist", "--no-warnings"])
             .arg(format!("https://music.youtube.com/watch?v={id}"));
         let res = tokio::time::timeout(Duration::from_secs(60), c.output()).await.map_err(|_| anyhow!("timed out resolving audio"))??;
@@ -230,12 +297,7 @@ impl Resolver {
             bail!("{}", ytdlp_err(&res.stderr));
         }
         let out = String::from_utf8_lossy(&res.stdout);
-        let url = out.lines().find(|l| l.starts_with("http")).ok_or_else(|| anyhow!("no audio url"))?.trim().to_string();
-        let clen = match param(&url, "clen").and_then(|c| c.parse().ok()) {
-            Some(c) => c,
-            None => self.probe_len(&url).await?,
-        };
-        Src::from_url(url, Some(clen)).ok_or_else(|| anyhow!("no content length"))
+        Ok(out.lines().find(|l| l.starts_with("http")).ok_or_else(|| anyhow!("no audio url"))?.trim().to_string())
     }
 
     /// Content length via a 1-byte range request (`Content-Range: bytes 0-0/N`).
@@ -257,6 +319,16 @@ impl Resolver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cookie_header_as_cookies_txt() {
+        let t = netscape("SAPISID=abc/def; PREF=f6=40000000&tz=Europe.London; bad");
+        assert_eq!(t.lines().collect::<Vec<_>>(), [
+            "# Netscape HTTP Cookie File",
+            ".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSAPISID\tabc/def",
+            ".youtube.com\tTRUE\t/\tTRUE\t2147483647\tPREF\tf6=40000000&tz=Europe.London",
+        ]);
+    }
 
     #[test]
     fn parses_url_params() {

@@ -54,6 +54,8 @@ struct State {
     pos: f64,
     /// Unix ms when `pos` was last updated by the audio thread.
     pos_at: i64,
+    /// (token, seconds): once that load is in, seek there. A song resumed after its stream dropped.
+    resume_at: Option<(u64, f64)>,
     dur: f64,
     autoplay_radio: bool,
     prewarm_next: bool,
@@ -488,6 +490,7 @@ impl Controller {
                 let _ = self.app.emit("pos", Pos { pos, dur: d, playing });
             }
             audio::Evt::Loaded { token, dur } => {
+                let resume;
                 {
                     let mut st = self.st.lock();
                     if st.token != token {
@@ -495,6 +498,7 @@ impl Controller {
                     }
                     st.loading = false;
                     st.pos_at = chrono::Utc::now().timestamp_millis(); // the lyrics overlay counts from here
+                    resume = st.resume_at.take().filter(|r| r.0 == token).map(|r| r.1);
                     if dur > 0.0 {
                         st.dur = dur;
                         // Home/Discover items arrive without a length; fill in the real one.
@@ -506,6 +510,9 @@ impl Controller {
                 self.emit();
                 self.push_media_meta();
                 self.prefetch_next();
+                if let Some(at) = resume {
+                    self.seek(at);
+                }
             }
             audio::Evt::Ended { token } => {
                 if self.st.lock().token != token {
@@ -691,10 +698,16 @@ impl Controller {
         if st.index.is_none() {
             return;
         }
-        // Finished playback (or failed): toggling restarts the current track.
+        // Finished playback restarts the track; a song that stopped mid-way (its stream dropped) picks up
+        // where it stopped.
         if !st.playing && !st.loading && (st.error.is_some() || (st.dur > 0.0 && st.pos <= 0.0)) {
+            let at = if st.error.is_some() { st.pos } else { 0.0 };
             drop(st);
             self.load(false);
+            if at > 1.0 {
+                let mut st = self.st.lock();
+                st.resume_at = Some((st.token, at));
+            }
             return;
         }
         st.playing = !st.playing;

@@ -649,9 +649,13 @@ pub fn run() {
             let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&toggle_i, &next_i, &prev_i, &sep, &show_i, &quit_i])?;
-            TrayIconBuilder::with_id("tray")
-                .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("Music")
+            let tray = TrayIconBuilder::with_id("tray");
+            // macOS: the note alone as a template image, which the menu bar tints like its other icons.
+            #[cfg(target_os = "macos")]
+            let tray = tray.icon(tauri::include_image!("icons/tray.png")).icon_as_template(true);
+            #[cfg(not(target_os = "macos"))]
+            let tray = tray.icon(app.default_window_icon().unwrap().clone());
+            tray.tooltip("Music")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, ev| {
@@ -779,10 +783,15 @@ mod live {
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
     async fn streaming() {
+        // Searches signed out (nothing lands in your history); playback resolves as the app does, with your
+        // session only if YouTube asks this connection to confirm it isn't a bot.
+        let ys = yt::Yt::new();
         let y = Arc::new(yt::Yt::new());
-        let s = y.search("get lucky daft punk").await.unwrap();
+        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join("Library/Application Support/app.music.desktop");
+        y.set_cookie(load_cookie(&home, YT_AUTH));
+        let s = ys.search("get lucky daft punk").await.unwrap();
         let song = s.shelves.iter().flat_map(|s| &s.items).find(|i| i.kind == Kind::Song).unwrap().clone();
-        let radio = y.radio(&song.id).await.unwrap();
+        let radio = ys.radio(&song.id).await.unwrap();
         let next = radio.iter().find(|i| i.id != song.id).unwrap().clone();
         eprintln!("song: {} {} | next: {} {}", song.title, song.id, next.title, next.id);
 

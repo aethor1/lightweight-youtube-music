@@ -68,6 +68,11 @@ impl Yt {
         self.auth.read().is_some()
     }
 
+    /// The signed-in session's cookies, as a Cookie header.
+    pub fn cookie(&self) -> Option<String> {
+        self.auth.read().as_ref().map(|a| a.cookie.clone())
+    }
+
     pub fn context(&self) -> Value {
         let ver = format!("1.{}.01.00", chrono::Utc::now().format("%Y%m%d"));
         let mut c = json!({ "client": { "clientName": "WEB_REMIX", "clientVersion": ver, "hl": "en", "gl": "US" }, "user": {} });
