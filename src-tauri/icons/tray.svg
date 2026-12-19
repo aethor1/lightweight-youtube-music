@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="143 122 750 750">
+  <!-- macOS menu bar icon: app-icon.svg's note alone, black on clear. Used as a template image, so macOS
+       tints it to match the menu bar. Rebuild tray.png with scripts/icons.sh. -->
+  <g fill="#000">
+    <path d="M392 262 L784 184 Q816 178 816 210 L816 662 L736 662 L736 330 L472 384 L472 712 L392 712 Z"/>
+    <ellipse cx="346" cy="712" rx="132" ry="104"/>
+    <ellipse cx="690" cy="662" rx="132" ry="104"/>
+  </g>
+</svg>

@@ -649,9 +649,13 @@ pub fn run() {
             let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&toggle_i, &next_i, &prev_i, &sep, &show_i, &quit_i])?;
-            TrayIconBuilder::with_id("tray")
-                .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("Music")
+            let tray = TrayIconBuilder::with_id("tray");
+            // macOS: the note alone as a template image, which the menu bar tints like its other icons.
+            #[cfg(target_os = "macos")]
+            let tray = tray.icon(tauri::include_image!("icons/tray.png")).icon_as_template(true);
+            #[cfg(not(target_os = "macos"))]
+            let tray = tray.icon(app.default_window_icon().unwrap().clone());
+            tray.tooltip("Music")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, ev| {
