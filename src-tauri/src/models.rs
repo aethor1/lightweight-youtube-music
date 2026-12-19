@@ -109,6 +109,7 @@ pub struct Settings {
     pub minimalist: bool,
     /// The current lyric line over every app, lit word by word as it's sung.
     pub lyrics_overlay: bool,
+    pub lyrics_match_song: bool,
     pub lyrics_size: f64,
     /// Font family; empty for the system font.
     pub lyrics_font: String,
@@ -139,6 +140,7 @@ impl Default for Settings {
             spotify_library: false,
             minimalist: false,
             lyrics_overlay: false,
+            lyrics_match_song: cfg!(windows),
             lyrics_size: 32.0,
             lyrics_font: if cfg!(windows) { "Bradley Hand ITC" } else { "Bradley Hand" }.into(),
             lyrics_color: "#3d4bff".into(),

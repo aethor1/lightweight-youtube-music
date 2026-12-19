@@ -16,6 +16,7 @@ class SettingsStore {
     spotifyLibrary: false,
     minimalist: false,
     lyricsOverlay: false,
+    lyricsMatchSong: false,
     lyricsSize: 32,
     lyricsFont: "Bradley Hand",
     lyricsColor: "#3d4bff",

@@ -23,12 +23,21 @@ export interface Settings {
   spotifyLibrary: boolean;
   minimalist: boolean;
   lyricsOverlay: boolean;
+  lyricsMatchSong: boolean;
   lyricsSize: number;
   lyricsFont: string;
   lyricsColor: string;
   lyricsStyle: string;
   lyricsEffect: string;
   lyricsPosition: string;
+}
+
+export interface Vibe {
+  mood: "hype" | "dark" | "love" | "sad" | "party" | "happy" | "chill" | null;
+  color: string | null;
+  font: string | null;
+  style: string | null;
+  effect: string | null;
 }
 
 export interface DownloadEvt {
@@ -145,6 +154,7 @@ export const api = {
   browse: (id: string) => invoke<Page>("browse", { id }),
   more: (token: string) => invoke<Page>("more", { token }),
   lyrics: (item: Item) => invoke<Lyrics>("get_lyrics", { item }),
+  songVibe: () => invoke<Vibe | null>("song_vibe"),
   lyricFonts: () => invoke<string[]>("lyric_fonts"),
   palette: (url: string) => invoke<[number, number, number][]>("get_palette", { url }),
   account: () => invoke<Account | null>("account"),

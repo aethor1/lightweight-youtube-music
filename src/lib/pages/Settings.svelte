@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
-  import { api, type DownloadEvt, type Settings } from "$lib/api";
+  import { api, type DownloadEvt, type Settings, type Vibe } from "$lib/api";
+  import { player } from "$lib/player.svelte";
   import { settings } from "$lib/settings.svelte";
   import { ui, mac } from "$lib/ui.svelte";
   import { clearBrowseCache } from "$lib/nav.svelte";
@@ -64,6 +65,25 @@
     key: "lyricsOverlay", label: "Show lyrics over other apps",
     desc: `The song's current line, lit word by word as it's sung, over every app${mac ? ", full-screen ones too" : ""}. Needs synced lyrics.`,
   };
+  const matchToggle: Toggle = {
+    key: "lyricsMatchSong", label: "Match the song",
+    desc: "Color follows the album art. Font, style and effect follow the lyrics' mood. Your picks below are used when the mood isn't clear.",
+  };
+  let vibe = $state<Vibe | null>(null);
+  $effect(() => {
+    const id = player.current?.id;
+    vibe = null;
+    if (!id || !settings.s.lyricsMatchSong) return;
+    let live = true;
+    api.songVibe().then((v) => live && (vibe = v)).catch(() => {});
+    return () => { live = false; };
+  });
+  const look = $derived({
+    font: vibe?.font ?? settings.s.lyricsFont,
+    color: vibe?.color ?? settings.s.lyricsColor,
+    style: vibe?.style ?? settings.s.lyricsStyle,
+    effect: vibe?.effect ?? settings.s.lyricsEffect,
+  });
   type Choice = { id: string; label: string; key: "lyricsStyle" | "lyricsEffect" | "lyricsPosition"; options: [string, string][] };
   const choices: Choice[] = [
     { id: "ly-style", label: "Style", key: "lyricsStyle", options: [["regular", "Regular"], ["bold", "Bold"], ["italic", "Italic"], ["bold-italic", "Bold italic"]] },
@@ -83,7 +103,7 @@
     return `rgb(${m(n >> 16)}, ${m((n >> 8) & 255)}, ${m(n & 255)})`;
   }
   const previewKey = $derived(
-    [settings.s.lyricsFont, settings.s.lyricsColor, settings.s.lyricsStyle, settings.s.lyricsEffect, settings.s.lyricsPosition].join("|"),
+    [look.font, look.color, look.style, look.effect, settings.s.lyricsPosition].join("|"),
   );
 
   let fontsOpen = $state(false);
@@ -210,14 +230,15 @@
     <h2>Lyrics overlay</h2>
     <div class="card">
       {@render toggleRow(overlayToggle)}
+      {@render toggleRow(matchToggle)}
       <div class="preview" aria-hidden="true">
         {#key previewKey}
-          <p class="line fx-{settings.s.lyricsEffect}" class:still={settings.s.reduceMotion}
-            style:--ink={settings.s.lyricsColor} style:--tint={tint(settings.s.lyricsColor)}
+          <p class="line fx-{look.effect}" class:still={settings.s.reduceMotion}
+            style:--ink={look.color} style:--tint={tint(look.color)}
             style:--size="{sizeDraft ?? settings.s.lyricsSize}px" style:--tilt={settings.s.lyricsPosition === "random" ? "-3deg" : "0deg"}
-            style:font-family={fam(settings.s.lyricsFont)}
-            style:font-weight={settings.s.lyricsStyle.includes("bold") ? 700 : 400}
-            style:font-style={settings.s.lyricsStyle.includes("italic") ? "italic" : "normal"}>
+            style:font-family={fam(look.font)}
+            style:font-weight={look.style.includes("bold") ? 700 : 400}
+            style:font-style={look.style.includes("italic") ? "italic" : "normal"}>
             {#each SAMPLE as w, i (i)}<span class="w" class:lit={i < LIT} style:--d="{0.6 + i * 0.35}s">{w}</span>{" "}{/each}
           </p>
         {/key}

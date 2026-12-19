@@ -14,6 +14,7 @@ mod parse;
 mod resolver;
 mod spotify;
 mod stream;
+mod vibe;
 mod yt;
 
 use controller::{Controller, Repeat};
@@ -430,6 +431,7 @@ fn spawn_lyrics_overlay(app: AppHandle) {
         const LEAD: f64 = 0.2;
         const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-right", "bottom-left"];
         let (mut shown, mut song, mut lines) = (None::<overlay::Look>, String::new(), Vec::new());
+        let mut vibe = None::<vibe::Vibe>;
         let (mut line_start, mut corner, mut tick) = (f64::NAN, 0, 1000);
         // Random spot per line: a corner, where in its zone, and a tilt.
         let (mut seed, mut jitter, mut tilt) = (chrono::Utc::now().timestamp_nanos_opt().unwrap_or(1) as u64 | 1, (0.0, 0.0), 0.0);
@@ -454,7 +456,12 @@ fn spawn_lyrics_overlay(app: AppHandle) {
                     }
                     song = item.id.clone();
                     lines = lyrics_for(&st, &item).await.synced.unwrap_or_default();
+                    vibe = None;
                 }
+                if s.lyrics_match_song && vibe.is_none() && !lines.is_empty() {
+                    vibe = Some(vibe_of(&st, &item).await);
+                }
+                let v = vibe.clone().filter(|_| s.lyrics_match_song).unwrap_or_default();
                 let p = pos + LEAD + if playing { (chrono::Utc::now().timestamp_millis() - at) as f64 / 1000.0 } else { 0.0 };
                 if let Some((text, t, next)) = lyrics::line_at(&lines, p).filter(|_| playing) {
                     if t != line_start {
@@ -475,11 +482,11 @@ fn spawn_lyrics_overlay(app: AppHandle) {
                     want = Some(overlay::Look {
                         text: text.to_string(),
                         light,
-                        font: s.lyrics_font,
+                        font: v.font.unwrap_or(s.lyrics_font),
                         size: s.lyrics_size,
-                        color: s.lyrics_color,
-                        style: s.lyrics_style,
-                        effect: s.lyrics_effect,
+                        color: v.color.unwrap_or(s.lyrics_color),
+                        style: v.style.unwrap_or(s.lyrics_style),
+                        effect: v.effect.unwrap_or(s.lyrics_effect),
                         jitter: if s.lyrics_position == "random" { jitter } else { (0.0, 0.0) },
                         tilt: if s.lyrics_position == "random" { tilt } else { 0.0 },
                         place: if s.lyrics_position == "random" { CORNERS[corner].into() } else { s.lyrics_position },
@@ -495,10 +502,41 @@ fn spawn_lyrics_overlay(app: AppHandle) {
     });
 }
 
-#[tauri::command]
-async fn get_palette(st: State<'_, AppState>, url: String) -> R<Vec<[u8; 3]>> {
+async fn art_colors(st: &AppState, url: String) -> R<Vec<[u8; 3]>> {
     let small = url.rfind("=w").filter(|_| url.contains("googleusercontent")).map(|i| format!("{}=w120-h120-l90-rj", &url[..i])).unwrap_or(url);
     palette::extract(st.yt.http(), &small).await.map_err(e)
+}
+
+#[tauri::command]
+async fn get_palette(st: State<'_, AppState>, url: String) -> R<Vec<[u8; 3]>> {
+    art_colors(&st, url).await
+}
+
+fn installed_fonts() -> &'static [String] {
+    static FONTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    FONTS.get_or_init(|| {
+        #[cfg(windows)]
+        return overlay::families();
+        #[cfg(not(windows))]
+        Vec::new()
+    })
+}
+
+async fn vibe_of(st: &AppState, item: &Item) -> vibe::Vibe {
+    let lines = lyrics_for(st, item).await.synced.unwrap_or_default();
+    let art = match item.thumb.clone() {
+        Some(url) => art_colors(st, url).await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    vibe::read(&item.title, &lines, &art, installed_fonts())
+}
+
+#[tauri::command]
+async fn song_vibe(st: State<'_, AppState>) -> R<Option<vibe::Vibe>> {
+    match st.ctl.now() {
+        Some((item, ..)) => Ok(Some(vibe_of(&st, &item).await)),
+        None => Ok(None),
+    }
 }
 
 // ---- player -------------------------------------------------------------------
@@ -707,7 +745,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            login, spotify_login, set_cookie, logout, account, home, search, browse, more, get_lyrics, lyric_fonts, get_palette, player_state, play,
+            login, spotify_login, set_cookie, logout, account, home, search, browse, more, get_lyrics, lyric_fonts, song_vibe, get_palette, player_state, play,
             play_playlist, toggle, next, prev, seek, volume, jump, remove, move_item, enqueue, set_repeat, shuffle,
             discover, radio, my_playlists, create_playlist, add_to_playlist, rate, rating, remove_from_playlist,
             rename_playlist, delete_playlist, trim_memory,
