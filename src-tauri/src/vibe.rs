@@ -32,7 +32,7 @@ fn look(m: Mood) -> Type {
         Mood::Love => (&["Segoe Script"], "bold", "glow"),
         Mood::Sad => (&["Georgia"], "italic", "glow"),
         Mood::Party => (&["Bahnschrift"], "bold", "glow"),
-        Mood::Happy => (&["Cooper Black", "Segoe Print"], "bold", "shadow"),
+        Mood::Happy => (&["Segoe Print"], "bold", "shadow"),
         Mood::Chill => (&["Ink Free", "Segoe Print"], "bold", "shadow"),
     };
     #[cfg(not(windows))]
@@ -151,7 +151,7 @@ fn chroma(c: [u8; 3]) -> f64 {
 fn ink(art: &[[u8; 3]]) -> Option<String> {
     let accent = *art.last()?;
     let (h, s, l) = hsl(accent);
-    Some(if chroma(accent) < 0.1 { rgb(h, 0.0, 0.88) } else { rgb(h, s.clamp(0.65, 1.0), l.clamp(0.6, 0.75)) })
+    Some(if chroma(accent) < 0.1 { rgb(225.0, 0.2, 0.62) } else { rgb(h, s.clamp(0.65, 1.0), l.clamp(0.58, 0.68)) })
 }
 
 fn scores(title: &str, lines: &[Line], art: &[[u8; 3]]) -> Vec<(Mood, f64)> {
@@ -219,14 +219,14 @@ mod tests {
 
     #[test]
     fn colors_stay_readable() {
-        assert_eq!(ink(&[[10, 10, 10], [12, 12, 12]]).unwrap(), "#e0e0e0", "grey art");
+        assert_eq!(ink(&[[10, 10, 10], [12, 12, 12]]).unwrap(), "#8b94b1", "grey art");
         assert_eq!(ink(&[]), None);
         for c in [[40, 0, 0], [0, 30, 90], [255, 250, 60], [90, 40, 120]] {
             let hex = ink(&[c]).unwrap();
             let n = u32::from_str_radix(&hex[1..], 16).unwrap();
             let out = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
             let (was, now) = (hsl(c), hsl(out));
-            assert!((was.0 - now.0).abs() < 2.0 && now.2 > 0.59 && now.2 < 0.76, "{c:?} -> {hex}");
+            assert!((was.0 - now.0).abs() < 2.0 && now.2 > 0.57 && now.2 < 0.69, "{c:?} -> {hex}");
         }
     }
 
